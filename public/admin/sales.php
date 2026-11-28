@@ -2,7 +2,7 @@
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
 if(!isset($_SESSION['cart'])) $_SESSION['cart']=[];
-$medicines=$db->table('medicines'); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
+$medicines=$db->find('medicines',fn($m)=>($m['status']??'active')==='active'); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
 $customers=$db->table('customers'); usort($customers,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
 $discounts=$db->find('discounts',fn($d)=>($d['active']??false));
 // Calculate cart totals using per-medicine GST

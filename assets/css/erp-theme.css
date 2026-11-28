@@ -1611,6 +1611,48 @@ html, body {
   }
 }
 
+/* ── Medicines Module Sections & Sticky Modal Footer ── */
+.med-modal-body {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.med-modal-foot {
+  position: sticky;
+  bottom: 0;
+  background: #FFFFFF;
+  z-index: 2;
+}
+[data-theme="dark"] .med-modal-foot {
+  background: var(--erp-surface);
+}
+.med-sec-hdr {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--navy);
+  padding-bottom: 6px;
+  margin: 14px 0 10px;
+  border-bottom: 1px solid var(--g3);
+}
+.med-sec-hdr:first-child {
+  margin-top: 0;
+}
+[data-theme="dark"] .med-sec-hdr {
+  color: #7DD3FC;
+  border-bottom-color: var(--erp-border);
+}
+.med-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.med-toolbar .search-bar {
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+
 /* ── Responsive Topbar (768px, 390px, 360px) ── */
 @media (max-width: 768px) {
   .erp-store-pill,

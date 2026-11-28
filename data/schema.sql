@@ -53,15 +53,24 @@ CREATE TABLE IF NOT EXISTS `medicines` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `name` VARCHAR(255),
   `generic_name` VARCHAR(255),
+  `composition` VARCHAR(255),
+  `strength` VARCHAR(100),
   `company` VARCHAR(255),
   `category` VARCHAR(100),
+  `dosage_form` VARCHAR(100),
   `custom_category` VARCHAR(100),
   `hsn_code` VARCHAR(50),
+  `barcode` VARCHAR(100),
   `gst_percent` DECIMAL(5,2) DEFAULT 12,
   `description` TEXT,
+  `notes` TEXT,
   `rack_location` VARCHAR(100),
+  `min_stock` INT NOT NULL DEFAULT 10,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'active',
   `updated_at` DATETIME,
-  `created_at` DATETIME
+  `created_at` DATETIME,
+  INDEX `idx_medicines_barcode` (`barcode`),
+  INDEX `idx_medicines_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ── Categories ──────────────────────────────────────────────
