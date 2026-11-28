@@ -615,6 +615,495 @@ html, body {
   }
 }
 
+/* ── Minimal Light Professional Pharmacy Tax Invoice (A5 Portrait) ── */
+.inv-wrap.inv-a5 {
+  max-width: 620px;
+  margin: 0 auto 24px;
+  background: #FFFFFF;
+  color: #172B4D;
+  border: 1px solid #E5E7EB;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: none;
+}
+.inv-wrap .mono {
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  color: inherit !important;
+}
+.inv-wrap.inv-thermal {
+  max-width: 340px;
+  margin: 0 auto 24px;
+  background: #FFFFFF;
+  color: #172B4D;
+  border: 1px dashed #CBD5E1;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.inv-doc-hdr {
+  background: #FFFFFF;
+  color: #172B4D;
+  padding: 16px 20px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  border-bottom: 1px solid #E5E7EB;
+}
+.inv-brand-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.inv-logo-img {
+  max-height: 44px;
+  width: auto;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.inv-logo-mark {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.inv-store-name {
+  font-size: 1.32rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #0B2545;
+  margin: 0 0 4px;
+}
+.inv-store-line {
+  font-size: 0.78rem;
+  color: #64748B;
+  margin: 0 0 2px;
+  line-height: 1.45;
+}
+.inv-reg-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.inv-reg-pill {
+  display: inline-block;
+  font-size: 0.73rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #F8FAFC;
+  border: 1px solid #E5E7EB;
+  color: #172B4D;
+}
+.inv-meta-col {
+  text-align: right;
+  flex-shrink: 0;
+  min-width: 195px;
+}
+.inv-doc-type {
+  display: inline-block;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #0B2545;
+  border-bottom: 2px solid #1688D4;
+  padding-bottom: 4px;
+  margin-bottom: 8px;
+}
+.inv-meta-list {
+  margin: 0;
+}
+.inv-meta-list > div {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.78rem;
+  line-height: 1.65;
+}
+.inv-meta-list dt {
+  font-weight: 500;
+  color: #64748B;
+}
+.inv-meta-list dd {
+  margin: 0;
+  font-weight: 700;
+  color: #172B4D;
+}
+.inv-doc-body {
+  padding: 14px 20px 18px;
+  background: #FFFFFF;
+  color: #172B4D;
+}
+.inv-info-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #E5E7EB;
+}
+.inv-info-box {
+  background: #FFFFFF;
+  border: 1px solid #E5E7EB;
+  border-radius: 4px;
+  padding: 12px 14px;
+}
+.inv-info-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #64748B;
+  margin-bottom: 6px;
+}
+.inv-info-primary {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #0B2545;
+  margin-bottom: 3px;
+}
+.inv-info-line {
+  font-size: 0.78rem;
+  color: #64748B;
+  line-height: 1.45;
+}
+.inv-pay-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.79rem;
+  color: #64748B;
+  padding: 2px 0;
+}
+.inv-pay-row strong {
+  color: #172B4D;
+}
+.inv-pay-due strong {
+  color: #B91C1C;
+}
+.inv-status-badge {
+  display: inline-block;
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+}
+.inv-status-paid { background: #ECFDF5; color: #15803D; border: 1px solid #BBF7D0; }
+.inv-status-partial { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+.inv-status-due { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
+
+.inv-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-bottom: 18px;
+}
+.inv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  color: #172B4D;
+  background: #FFFFFF;
+}
+.inv-table thead th {
+  background: #F8FAFC;
+  color: #0B2545;
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 9px 8px;
+  border-top: 1px solid #E5E7EB;
+  border-bottom: 1px solid #CBD5E1;
+  white-space: nowrap;
+}
+.inv-table tbody td {
+  padding: 9px 8px;
+  border-bottom: 1px solid #E5E7EB;
+  vertical-align: top;
+  background: #FFFFFF;
+}
+.inv-table .col-idx { width: 28px; color: #64748B; }
+.inv-table .col-med { min-width: 170px; }
+.inv-table .col-batch,
+.inv-table .col-exp,
+.inv-table .col-qty,
+.inv-table .col-gst,
+.inv-table .col-num { white-space: nowrap; }
+.inv-med-name {
+  font-weight: 600;
+  color: #172B4D;
+  font-size: 0.8rem;
+}
+.inv-med-meta {
+  font-size: 0.69rem;
+  color: #64748B;
+  margin-top: 2px;
+}
+
+.inv-summary-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: 18px;
+  align-items: start;
+  margin-top: 8px;
+}
+.inv-words-box {
+  background: #F8FAFC;
+  border: 1px solid #E5E7EB;
+  border-left: 3px solid #1688D4;
+  border-radius: 4px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+}
+.inv-words-lbl {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #64748B;
+  margin-bottom: 2px;
+}
+.inv-words-val {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #172B4D;
+}
+.inv-terms-box {
+  background: #FFFFFF;
+  border: 1px solid #E5E7EB;
+  border-radius: 4px;
+  padding: 9px 12px;
+  font-size: 0.71rem;
+  color: #64748B;
+  line-height: 1.5;
+}
+.inv-terms-title {
+  font-weight: 700;
+  color: #0B2545;
+  margin-bottom: 4px;
+  font-size: 0.72rem;
+}
+.inv-terms-list {
+  margin: 0;
+  padding-left: 16px;
+}
+.inv-tot-card {
+  border: 1px solid #E5E7EB;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #F8FAFC;
+}
+.inv-tot-line {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 0.79rem;
+  color: #172B4D;
+  border-bottom: 1px solid #E5E7EB;
+  background: #FFFFFF;
+}
+.inv-tot-sub {
+  color: #64748B;
+  font-size: 0.75rem;
+  background: #F8FAFC;
+}
+.inv-tot-disc {
+  color: #15803D;
+  font-weight: 600;
+}
+.inv-tot-grand {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  background: #F8FAFC;
+  color: #0B2545;
+  border-top: 2px solid #0B2545;
+  border-bottom: 1px solid #E5E7EB;
+  font-size: 1.02rem;
+  font-weight: 800;
+}
+.inv-tot-paid {
+  background: #FFFFFF;
+  font-weight: 600;
+}
+.inv-tot-due {
+  background: #FEF2F2;
+  color: #B91C1C;
+  font-weight: 700;
+  border-bottom: none;
+}
+.inv-doc-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid #E5E7EB;
+}
+.inv-foot-center {
+  flex: 1;
+  text-align: center;
+}
+.inv-foot-thanks {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #0B2545;
+}
+.inv-foot-notice {
+  font-size: 0.7rem;
+  color: #64748B;
+  margin-top: 2px;
+}
+.inv-foot-sign {
+  text-align: center;
+  min-width: 150px;
+}
+.inv-sign-line {
+  border-top: 1px solid #94A3B8;
+  margin-bottom: 4px;
+  height: 22px;
+}
+.inv-sign-lbl {
+  font-size: 0.7rem;
+  color: #64748B;
+  font-weight: 600;
+}
+
+/* Thermal 80mm Receipt Mode */
+.inv-thermal .inv-doc-hdr {
+  flex-direction: column;
+  padding: 12px;
+  gap: 8px;
+}
+.inv-thermal .inv-meta-col {
+  text-align: left;
+  min-width: 0;
+  width: 100%;
+}
+.inv-thermal .inv-meta-list > div {
+  justify-content: space-between;
+}
+.inv-thermal .inv-doc-body {
+  padding: 10px 12px;
+}
+.inv-thermal .inv-info-grid,
+.inv-thermal .inv-summary-grid {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.inv-thermal .inv-table .col-batch,
+.inv-thermal .inv-table .col-exp,
+.inv-thermal .inv-table .col-gst,
+.inv-thermal .inv-table .col-taxable,
+.inv-thermal .inv-table .col-gst-amt {
+  display: none;
+}
+.inv-thermal .inv-table {
+  font-size: 0.72rem;
+}
+.inv-thermal .inv-table thead th,
+.inv-thermal .inv-table tbody td {
+  padding: 5px 4px;
+}
+.inv-thermal .inv-table .col-med {
+  min-width: 0;
+}
+.inv-thermal .inv-doc-footer {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .inv-doc-hdr {
+    flex-direction: column;
+  }
+  .inv-meta-col {
+    text-align: left;
+  }
+  .inv-meta-list > div {
+    justify-content: flex-start;
+  }
+  .inv-info-grid,
+  .inv-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  @page {
+    size: A5 portrait;
+    margin: 8mm 7mm;
+  }
+  html, body, .app-layout, .main-content, .page-wrap {
+    overflow: visible !important;
+    height: auto !important;
+    background: #FFFFFF !important;
+  }
+  .page-wrap > .inv-wrap.inv-a5,
+  .page-wrap > .inv-wrap.inv-thermal {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    page-break-inside: auto !important;
+  }
+  .inv-doc-hdr {
+    padding: 8px 10px 10px !important;
+  }
+  .inv-doc-body {
+    padding: 10px 10px 12px !important;
+  }
+  .inv-store-name {
+    font-size: 12pt !important;
+  }
+  .inv-store-line,
+  .inv-meta-list > div,
+  .inv-info-line,
+  .inv-pay-row {
+    font-size: 7.5pt !important;
+  }
+  .inv-table-wrap {
+    overflow: visible !important;
+  }
+  .inv-table {
+    font-size: 7.5pt !important;
+  }
+  .inv-table thead th {
+    font-size: 6.5pt !important;
+    padding: 5px 4px !important;
+  }
+  .inv-table tbody td {
+    padding: 5px 4px !important;
+  }
+  .inv-table .col-med {
+    min-width: 110px !important;
+  }
+  .inv-table thead {
+    display: table-header-group !important;
+  }
+  .inv-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .inv-summary-grid {
+    gap: 10px !important;
+  }
+  .inv-summary-grid,
+  .inv-doc-footer {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
+
 /* ── Auth Card Dark Mode Support ── */
 [data-theme="dark"] .auth-page {
   background: var(--erp-bg);

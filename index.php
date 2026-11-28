@@ -90,6 +90,7 @@ $routes = [
     'cart_setcust'=> 'admin/cart_setcust',
     'finalize'    => 'admin/finalize_sale',
     'get_batches' => 'admin/get_batches',
+    'thermal_receipt' => 'admin/thermal_receipt',
     // Supplier portal
     'sup_dash'    => 'supplier/dashboard',
     'sup_orders'  => 'supplier/orders',

@@ -1,0 +1,303 @@
+/* ================================================================
+   BarakMediQ — Monochrome Thermal POS Receipt Stylesheet
+   Supports 80mm (74mm printable) and 58mm (50mm printable)
+   ================================================================ */
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #F3F4F6;
+  color: #000000;
+  font-family: 'Courier New', Courier, monospace, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Screen Toolbar (hidden when printing) */
+.rcpt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #FFFFFF;
+  border-bottom: 1px solid #D1D5DB;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 13px;
+}
+
+.rcpt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border: 1px solid #111827;
+  border-radius: 4px;
+  background: #FFFFFF;
+  color: #111827;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.rcpt-btn.primary {
+  background: #000000;
+  color: #FFFFFF;
+}
+
+.rcpt-btn.active {
+  background: #111827;
+  color: #FFFFFF;
+}
+
+.rcpt-stage {
+  display: flex;
+  justify-content: center;
+  padding: 16px 8px 32px;
+}
+
+/* Receipt Sheet */
+.receipt-sheet {
+  background: #FFFFFF;
+  color: #000000;
+  width: 74mm;
+  padding: 4mm 3mm;
+  border: 1px dashed #9CA3AF;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+body.thermal-58 .receipt-sheet {
+  width: 50mm;
+  padding: 3mm 2mm;
+  font-size: 9.5px;
+  line-height: 1.3;
+}
+
+.rcpt-center { text-align: center; }
+.rcpt-right  { text-align: right; }
+.rcpt-bold   { font-weight: 700; }
+
+.rcpt-hr {
+  border: 0;
+  border-top: 1px dashed #000000;
+  margin: 6px 0;
+}
+
+.rcpt-hr-solid {
+  border: 0;
+  border-top: 1px solid #000000;
+  margin: 6px 0;
+}
+
+/* Header */
+.rcpt-hdr {
+  text-align: center;
+  break-inside: avoid;
+}
+
+.rcpt-logo {
+  max-width: 36mm;
+  max-height: 14mm;
+  width: auto;
+  height: auto;
+  margin: 0 auto 4px;
+  display: block;
+  filter: grayscale(100%) contrast(140%);
+}
+
+.rcpt-store {
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin: 0 0 2px;
+}
+
+body.thermal-58 .rcpt-store {
+  font-size: 12px;
+}
+
+.rcpt-hdr-line {
+  margin: 1px 0;
+  word-break: break-word;
+}
+
+.rcpt-title {
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  margin: 4px 0;
+}
+
+body.thermal-58 .rcpt-title {
+  font-size: 10px;
+}
+
+/* Key-Value Rows */
+.rcpt-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.rcpt-kv-lbl {
+  flex-shrink: 0;
+}
+
+.rcpt-kv-val {
+  text-align: right;
+  word-break: break-word;
+}
+
+/* Items */
+.rcpt-items-hdr {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 10px;
+  padding: 2px 0;
+}
+
+body.thermal-58 .rcpt-items-hdr {
+  font-size: 9px;
+}
+
+.rcpt-item {
+  padding: 4px 0;
+  border-bottom: 1px dotted #000000;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.rcpt-item:last-child {
+  border-bottom: none;
+}
+
+.rcpt-item-name {
+  font-weight: 700;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.rcpt-item-meta {
+  font-size: 9.5px;
+  margin-top: 1px;
+  word-break: break-word;
+}
+
+body.thermal-58 .rcpt-item-meta {
+  font-size: 8.5px;
+}
+
+.rcpt-item-calc {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rcpt-item-qty {
+  white-space: nowrap;
+}
+
+.rcpt-item-amt {
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* Totals */
+.rcpt-totals {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.rcpt-grand {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 4px 0;
+  border-top: 1px solid #000000;
+  border-bottom: 1px solid #000000;
+  margin: 4px 0;
+}
+
+body.thermal-58 .rcpt-grand {
+  font-size: 11.5px;
+}
+
+.rcpt-words {
+  font-size: 9.5px;
+  margin: 4px 0;
+  word-break: break-word;
+}
+
+/* Footer */
+.rcpt-footer {
+  text-align: center;
+  font-size: 9.5px;
+  margin-top: 6px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+body.thermal-58 .rcpt-footer {
+  font-size: 8.5px;
+}
+
+.rcpt-footer p {
+  margin: 2px 0;
+}
+
+/* Print Rules */
+@media print {
+  .no-print,
+  .rcpt-toolbar {
+    display: none !important;
+  }
+
+  html, body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .rcpt-stage {
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+  }
+
+  .receipt-sheet {
+    border: none !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+  }
+
+  body.thermal-80 {
+    width: 80mm !important;
+  }
+  body.thermal-80 .receipt-sheet {
+    width: 74mm !important;
+  }
+
+  body.thermal-58 {
+    width: 58mm !important;
+  }
+  body.thermal-58 .receipt-sheet {
+    width: 50mm !important;
+  }
+}
