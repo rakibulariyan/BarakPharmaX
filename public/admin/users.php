@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Unified User Management
+ * BarakMediQ - Unified User Management
  * Manages: Admin/Staff users, Supplier portal users, Patient/Customer accounts
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -148,58 +148,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// ── GET actions ──────────────────────────────
-// Toggle staff active
-if (get('action') === 'toggle_staff' && getInt('id')) {
-    $uid = getInt('id');
-    if ($uid !== (int)$_SESSION['admin_id']) {
-        $u = $db->findOne('users', fn($u) => $u['id'] === $uid);
-        if ($u) {
-            // Prevent disabling last admin
-            if (($u['role']??'') === 'admin' && ($u['active']??true)) {
-                $activeAdmins = $db->count('users', fn($u2) => ($u2['role']??'') === 'admin' && ($u2['active']??true));
-                if ($activeAdmins <= 1) { setFlash('danger', 'Cannot disable the last admin account.'); header('Location: index.php?p=users&tab=staff'); exit; }
+// ── POST state-changing actions (CSRF-protected) ──────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $act = post('action');
+    if ($act === 'toggle_staff' && postInt('id')) {
+        verifyCsrf(); $uid = postInt('id');
+        if ($uid !== (int)$_SESSION['admin_id']) {
+            $u = $db->findOne('users', fn($u) => $u['id'] === $uid);
+            if ($u) {
+                if (($u['role']??'') === 'admin' && ($u['active']??true)) {
+                    $activeAdmins = $db->count('users', fn($u2) => ($u2['role']??'') === 'admin' && ($u2['active']??true));
+                    if ($activeAdmins <= 1) { setFlash('danger', 'Cannot disable the last admin account.'); header('Location: index.php?p=users&tab=staff'); exit; }
+                }
+                $db->update('users', fn($u2) => $u2['id'] === $uid, ['active' => !($u['active']??true)]);
+                setFlash('success', 'Status updated.');
             }
-            $db->update('users', fn($u2) => $u2['id'] === $uid, ['active' => !($u['active']??true)]);
-            setFlash('success', 'Status updated.');
         }
+        header('Location: index.php?p=users&tab=staff'); exit;
     }
-    header('Location: index.php?p=users&tab=staff'); exit;
-}
-// Delete staff (never delete yourself or last admin)
-if (get('action') === 'del_staff' && getInt('id')) {
-    $uid = getInt('id');
-    if ($uid !== (int)$_SESSION['admin_id']) {
-        $u = $db->findOne('users', fn($u) => $u['id'] === $uid);
-        if ($u && ($u['role']??'') === 'admin') {
-            $adminCount = $db->count('users', fn($u2) => ($u2['role']??'') === 'admin');
-            if ($adminCount <= 1) { setFlash('danger', 'Cannot delete the last admin account.'); header('Location: index.php?p=users&tab=staff'); exit; }
+    if ($act === 'del_staff' && postInt('id')) {
+        verifyCsrf(); $uid = postInt('id');
+        if ($uid !== (int)$_SESSION['admin_id']) {
+            $u = $db->findOne('users', fn($u) => $u['id'] === $uid);
+            if ($u && ($u['role']??'') === 'admin') {
+                $adminCount = $db->count('users', fn($u2) => ($u2['role']??'') === 'admin');
+                if ($adminCount <= 1) { setFlash('danger', 'Cannot delete the last admin account.'); header('Location: index.php?p=users&tab=staff'); exit; }
+            }
+            $db->delete('users', fn($u) => $u['id'] === $uid);
+            setFlash('success', 'User deleted.');
         }
-        $db->delete('users', fn($u) => $u['id'] === $uid);
-        setFlash('success', 'User deleted.');
+        header('Location: index.php?p=users&tab=staff'); exit;
     }
-    header('Location: index.php?p=users&tab=staff'); exit;
-}
-// Toggle/delete supplier user
-if (get('action') === 'toggle_sup' && getInt('id')) {
-    $sid = getInt('id');
-    $su = $db->findOne('supplier_users', fn($u) => $u['id'] === $sid);
-    if ($su) $db->update('supplier_users', fn($u) => $u['id'] === $sid, ['active' => !($su['active']??true)]);
-    setFlash('success', 'Status updated.'); header('Location: index.php?p=users&tab=suppliers'); exit;
-}
-if (get('action') === 'del_sup' && getInt('id')) {
-    $db->delete('supplier_users', fn($u) => $u['id'] === getInt('id'));
-    setFlash('success', 'Deleted.'); header('Location: index.php?p=users&tab=suppliers'); exit;
-}
-// Toggle/delete patient
-if (get('action') === 'toggle_patient' && getInt('id')) {
-    $cid = getInt('id'); $cu = $db->findOne('customers', fn($c) => $c['id'] === $cid);
-    if ($cu) $db->update('customers', fn($c) => $c['id'] === $cid, ['active' => !($cu['active']??true)]);
-    setFlash('success', 'Status updated.'); header('Location: index.php?p=users&tab=patients'); exit;
-}
-if (get('action') === 'del_patient' && getInt('id')) {
-    $db->delete('customers', fn($c) => $c['id'] === getInt('id'));
-    setFlash('success', 'Deleted.'); header('Location: index.php?p=users&tab=patients'); exit;
+    if ($act === 'toggle_sup' && postInt('id')) {
+        verifyCsrf(); $sid = postInt('id');
+        $su = $db->findOne('supplier_users', fn($u) => $u['id'] === $sid);
+        if ($su) $db->update('supplier_users', fn($u) => $u['id'] === $sid, ['active' => !($su['active']??true)]);
+        setFlash('success', 'Status updated.'); header('Location: index.php?p=users&tab=suppliers'); exit;
+    }
+    if ($act === 'del_sup' && postInt('id')) {
+        verifyCsrf();
+        $db->delete('supplier_users', fn($u) => $u['id'] === postInt('id'));
+        setFlash('success', 'Deleted.'); header('Location: index.php?p=users&tab=suppliers'); exit;
+    }
+    if ($act === 'toggle_patient' && postInt('id')) {
+        verifyCsrf(); $cid = postInt('id');
+        $cu = $db->findOne('customers', fn($c) => $c['id'] === $cid);
+        if ($cu) $db->update('customers', fn($c) => $c['id'] === $cid, ['active' => !($cu['active']??true)]);
+        setFlash('success', 'Status updated.'); header('Location: index.php?p=users&tab=patients'); exit;
+    }
+    if ($act === 'del_patient' && postInt('id')) {
+        verifyCsrf();
+        $db->delete('customers', fn($c) => $c['id'] === postInt('id'));
+        setFlash('success', 'Deleted.'); header('Location: index.php?p=users&tab=patients'); exit;
+    }
 }
 
 // Load data
@@ -257,8 +258,8 @@ adminHeader('Users & Accounts', 'users');
         <div class="flex gap-1" style="flex-wrap:nowrap">
           <a href="index.php?p=users&action=edit_staff&id=<?=$u['id']?>&tab=staff" class="btn btn-ghost btn-sm">Edit</a>
           <?php if(!$isMe): ?>
-          <a href="index.php?p=users&action=toggle_staff&id=<?=$u['id']?>" class="btn btn-ghost btn-sm" style="min-width:62px;text-align:center"><?=($u['active']??true)?'Disable':'Enable'?></a>
-          <a href="index.php?p=users&action=del_staff&id=<?=$u['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?=e($u['name'])?>?&quot;">Delete</a>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="toggle_staff"><input type="hidden" name="id" value="<?=$u['id']?>"><button type="submit" class="btn btn-ghost btn-sm" style="min-width:62px;text-align:center"><?=($u['active']??true)?'Disable':'Enable'?></button></form>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="del_staff"><input type="hidden" name="id" value="<?=$u['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?=e($u['name'])?>?&quot;">Delete</button></form>
           <?php endif; ?>
         </div>
       </td>
@@ -288,8 +289,8 @@ adminHeader('Users & Accounts', 'users');
       <td>
         <div class="flex gap-1" style="flex-wrap:nowrap">
           <a href="index.php?p=users&action=edit_sup&id=<?=$su['id']?>&tab=suppliers" class="btn btn-ghost btn-sm">Edit</a>
-          <a href="index.php?p=users&action=toggle_sup&id=<?=$su['id']?>" class="btn btn-ghost btn-sm" style="min-width:62px;text-align:center"><?=($su['active']??true)?'Disable':'Enable'?></a>
-          <a href="index.php?p=users&action=del_sup&id=<?=$su['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete this supplier login?">Delete</a>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="toggle_sup"><input type="hidden" name="id" value="<?=$su['id']?>"><button type="submit" class="btn btn-ghost btn-sm" style="min-width:62px;text-align:center"><?=($su['active']??true)?'Disable':'Enable'?></button></form>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="del_sup"><input type="hidden" name="id" value="<?=$su['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete this supplier login?">Delete</button></form>
         </div>
       </td>
     </tr>
@@ -319,8 +320,8 @@ adminHeader('Users & Accounts', 'users');
       <td>
         <div class="flex gap-1" style="flex-wrap:nowrap">
           <a href="index.php?p=users&action=edit_patient&id=<?=$pt['id']?>&tab=patients" class="btn btn-ghost btn-sm">Edit</a>
-          <a href="index.php?p=users&action=toggle_patient&id=<?=$pt['id']?>" class="btn btn-ghost btn-sm" style="min-width:62px;text-align:center"><?=($pt['active']??true)?'Disable':'Enable'?></a>
-          <a href="index.php?p=users&action=del_patient&id=<?=$pt['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete patient &quot;<?=e($pt['name'])?>?&quot;">Delete</a>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="toggle_patient"><input type="hidden" name="id" value="<?=$pt['id']?>"><button type="submit" class="btn btn-ghost btn-sm" style="min-width:62px;text-align:center"><?=($pt['active']??true)?'Disable':'Enable'?></button></form>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="del_patient"><input type="hidden" name="id" value="<?=$pt['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete patient &quot;<?=e($pt['name'])?>?&quot;">Delete</button></form>
         </div>
       </td>
     </tr>

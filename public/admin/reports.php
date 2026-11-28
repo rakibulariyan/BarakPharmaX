@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Analytics & Reports v2.0
+ * BarakMediQ - Analytics & Reports v2.0
  * SQL-powered — no full table loads, works fast at 100k+ records
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT . '/config/app.php';
@@ -25,11 +25,11 @@ function sqlOrPhp(MySQLDB|JsonDB $db, string $sql, array $bind, callable $phpFal
 
 // ── CSV Export ──
 if (get('export') === 'csv') {
-    $fname = 'DRXStore_Analytics_' . date('Y-m-d') . '.csv';
+    $fname = 'BarakMediQ_Analytics_' . date('Y-m-d') . '.csv';
     header('Content-Type: text/csv');
     header('Content-Disposition: attachment; filename="' . $fname . '"');
     $fp = fopen('php://output', 'w');
-    fputcsv($fp, ['DRXStore Analytics Export — ' . storeName()]);
+    fputcsv($fp, ['BarakMediQ Analytics Export — ' . storeName()]);
     fputcsv($fp, ['Export Date: ' . date('d M Y H:i:s')]);
     fputcsv($fp, []);
     fputcsv($fp, ['=== MONTHLY SUMMARY ===']);
@@ -60,10 +60,10 @@ if (get('export') === 'csv') {
 
 // ── Excel Export ──
 if (get('export') === 'excel') {
-    $fname = 'DRXStore_Analytics_' . date('Y-m-d') . '.xls';
+    $fname = 'BarakMediQ_Analytics_' . date('Y-m-d') . '.xls';
     header('Content-Type: application/vnd.ms-excel');
     header('Content-Disposition: attachment; filename="' . $fname . '"');
-    echo "DRXStore Analytics — " . storeName() . "\nExport Date\t" . date('d M Y H:i') . "\n\n=== MONTHLY SUMMARY ===\nMonth\tSales\tRevenue\tGST\tDiscount\n";
+    echo "BarakMediQ Analytics — " . storeName() . "\nExport Date\t" . date('d M Y H:i') . "\n\n=== MONTHLY SUMMARY ===\nMonth\tSales\tRevenue\tGST\tDiscount\n";
     if ($db instanceof MySQLDB) {
         $rows=$db->pdo()->query("SELECT DATE_FORMAT(sale_date,'%Y-%m') m,COUNT(*) cnt,SUM(grand_total) rev,SUM(gst_amount) gst,SUM(discount_amount) disc FROM sales GROUP BY m ORDER BY m DESC LIMIT 12")->fetchAll();
         foreach($rows as $r) echo date('M Y',strtotime($r['m'].'-01'))."\t".$r['cnt']."\t".number_format($r['rev'],2)."\t".number_format($r['gst'],2)."\t".number_format($r['disc'],2)."\n";
@@ -87,17 +87,23 @@ $lastMonth = date('Y-m', strtotime('first day of last month'));
 if ($db instanceof MySQLDB) {
     $pdo = $db->pdo();
 
-    // Monthly stats
+    // Monthly stats (net of processed returns)
     $mRow  = $pdo->prepare("SELECT COUNT(*) cnt, COALESCE(SUM(grand_total),0) rev, COALESCE(SUM(gst_amount),0) gst FROM sales WHERE DATE_FORMAT(sale_date,'%Y-%m')=?");
     $mRow->execute([$thisMonth]); $mRow = $mRow->fetch();
     $lmRow = $pdo->prepare("SELECT COALESCE(SUM(grand_total),0) rev FROM sales WHERE DATE_FORMAT(sale_date,'%Y-%m')=?");
     $lmRow->execute([$lastMonth]); $lmRow = $lmRow->fetch();
-    $mRev  = (float)$mRow['rev']; $lmRev = (float)$lmRow['rev'];
+    $mRet  = $pdo->prepare("SELECT COALESCE(SUM(refund_amount),0) FROM returns WHERE status='processed' AND DATE_FORMAT(created_at,'%Y-%m')=?");
+    $mRet->execute([$thisMonth]); $mRetAmt = (float)$mRet->fetchColumn();
+    $lmRet = $pdo->prepare("SELECT COALESCE(SUM(refund_amount),0) FROM returns WHERE status='processed' AND DATE_FORMAT(created_at,'%Y-%m')=?");
+    $lmRet->execute([$lastMonth]); $lmRetAmt = (float)$lmRet->fetchColumn();
+    $mRev  = max(0.0, (float)$mRow['rev'] - $mRetAmt);
+    $lmRev = max(0.0, (float)$lmRow['rev'] - $lmRetAmt);
     $growth = $lmRev > 0 ? round(($mRev - $lmRev) / $lmRev * 100, 1) : 0;
 
-    // Totals
+    // Totals (net of processed returns)
     $totRow = $pdo->query("SELECT COUNT(*) cnt, COALESCE(SUM(grand_total),0) rev, COALESCE(SUM(gst_amount),0) gst FROM sales")->fetch();
-    $totalRev = (float)$totRow['rev']; $totalGst = (float)$totRow['gst']; $totalSales = (int)$totRow['cnt'];
+    $totRet = (float)$pdo->query("SELECT COALESCE(SUM(refund_amount),0) FROM returns WHERE status='processed'")->fetchColumn();
+    $totalRev = max(0.0, (float)$totRow['rev'] - $totRet); $totalGst = (float)$totRow['gst']; $totalSales = (int)$totRow['cnt'];
     $dayCount = (int)($pdo->query("SELECT COUNT(DISTINCT sale_date) FROM sales")->fetchColumn() ?: 1);
     $dailyAvg = $dayCount > 0 ? round($totalRev / $dayCount, 2) : 0;
 

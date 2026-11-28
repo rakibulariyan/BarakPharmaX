@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Invoice (Legal Format)
- * Developed by Vineet
+ * BarakMediQ - Invoice (Legal Format)
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -147,7 +147,7 @@ adminHeader('Invoice ' . invNo($inv['sale_id']), 'sales');
         <div style="display:flex;justify-content:space-between;gap:20px;margin-bottom:4px"><span class="text-muted">Taxable Amount</span><span><?=$currency?><?=number_format($totalTaxable,2)?></span></div>
         <div style="display:flex;justify-content:space-between;gap:20px;margin-bottom:4px"><span class="text-muted">Total GST</span><span><?=$currency?><?=number_format($totalGstAmt,2)?></span></div>
         <?php if(($inv['disc']??0)>0):?>
-        <div style="display:flex;justify-content:space-between;gap:20px;margin-bottom:4px;color:var(--green)"><span>Discount<?=!empty($inv['disc_name'])?' ('.$inv['disc_name'].')':''?></span><span>- <?=$currency?><?=number_format($inv['disc'],2)?></span></div>
+        <div style="display:flex;justify-content:space-between;gap:20px;margin-bottom:4px;color:var(--green)"><span>Discount<?=!empty($inv['disc_name'])?' ('.e($inv['disc_name']).')':''?></span><span>- <?=$currency?><?=number_format($inv['disc'],2)?></span></div>
         <?php endif;?>
         <div style="display:flex;justify-content:space-between;gap:20px;font-weight:700;font-size:1rem;border-top:1px solid var(--g3);padding-top:6px;margin-top:4px;color:var(--navy)"><span>Grand Total</span><span><?=$currency?><?=number_format($inv['grand'],2)?></span></div>
         <div style="font-size:.72rem;color:var(--g5);margin-top:3px"><?=amountInWords($inv['grand'])?> only</div>

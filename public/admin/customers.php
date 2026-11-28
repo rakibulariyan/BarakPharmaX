@@ -1,12 +1,25 @@
 <?php
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 /**
- * DRXStore - Customers | Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ - Customers | Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
 $errors=[];
 if($_SERVER['REQUEST_METHOD']==='POST'){
     verifyCsrf(); $act=post('action'); $id=postInt('id');
+    if($act==='delete'&&$id){$db->delete('customers',fn($c)=>$c['id']===$id);setFlash('success','Deleted.');header('Location: index.php?p=customers');exit;}
+    if($act==='resend_verify'&&$id){
+        $rc=$db->findOne('customers',fn($c)=>$c['id']===$id);
+        if($rc&&empty($rc['verified'])&&!empty($rc['email'])){
+            $tok=bin2hex(random_bytes(32));
+            $db->update('customers',fn($c)=>$c['id']===$id,['verify_token'=>$tok]);
+            $store=storeName(); $vurl=siteUrl('verify',['token'=>$tok]);
+            $body=mailWrap("Verify Your Email","<p>Dear ".e($rc['name']).",</p><p>An admin has resent your verification link for <strong>".e($store)."</strong>.</p><p>Please click the button below to verify your email address:</p><a href='{$vurl}' class='btn'>Verify My Email</a><p>Or copy this link:<br><code>{$vurl}</code></p><p>If you did not register, ignore this email.</p>");
+            sendMail($rc['email'],"Verify Your Email — {$store}",$body);
+            setFlash('success','Verification email resent to '.$rc['email'].'.');
+        } else { setFlash('warning','Cannot resend — not found, already verified, or no email.'); }
+        header('Location: index.php?p=customers');exit;
+    }
     $name=post('name'); $phone=post('phone'); $email=post('email'); $addr=post('address'); $dob=post('dob');
     if(!$name)$errors[]='Name required.'; if(!$phone)$errors[]='Phone required.';
     if(empty($errors)){
@@ -15,19 +28,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         else{$d['created_at']=date('Y-m-d H:i:s');$d['active']=1;$d['verified']=0;$db->insert('customers',$d);setFlash('success','Added.');}
         header('Location: index.php?p=customers');exit;
     }
-}
-if(get('action')==='delete'&&getInt('id')){$db->delete('customers',fn($c)=>$c['id']===getInt('id'));setFlash('success','Deleted.');header('Location: index.php?p=customers');exit;}
-if(get('action')==='resend_verify'&&getInt('id')){
-    $rc=$db->findOne('customers',fn($c)=>$c['id']===getInt('id'));
-    if($rc&&empty($rc['verified'])&&!empty($rc['email'])){
-        $tok=bin2hex(random_bytes(32));
-        $db->update('customers',fn($c)=>$c['id']===getInt('id'),['verify_token'=>$tok]);
-        $store=storeName(); $vurl=siteUrl('verify',['token'=>$tok]);
-        $body=mailWrap("Verify Your Email","<p>Dear {$rc['name']},</p><p>An admin has resent your verification link for <strong>{$store}</strong>.</p><p>Please click the button below to verify your email address:</p><a href='{$vurl}' class='btn'>Verify My Email</a><p>Or copy this link:<br><code>{$vurl}</code></p><p>If you did not register, ignore this email.</p>");
-        sendMail($rc['email'],"Verify Your Email — {$store}",$body);
-        setFlash('success','Verification email resent to '.$rc['email'].'.');
-    } else { setFlash('warning','Cannot resend — not found, already verified, or no email.'); }
-    header('Location: index.php?p=customers');exit;
 }
 $custs=$db->table('customers'); usort($custs,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
 $q=get('q'); if($q){$ql=strtolower($q);$custs=array_values(array_filter($custs,fn($c)=>(strpos(strtolower($c['name']??''),$ql)!==false)||(strpos($c['phone']??'',$q)!==false)));}
@@ -63,9 +63,9 @@ adminHeader('Customers','customers');
         <a href="index.php?p=customers&action=edit&id=<?=$c['id']?>" class="btn btn-ghost btn-sm">Edit</a>
         <a href="index.php?p=sales_hist&customer_id=<?=$c['id']?>" class="btn btn-ghost btn-sm">Orders</a>
         <?php if(!$verified&&!empty($c['email'])):?>
-        <a href="index.php?p=customers&action=resend_verify&id=<?=$c['id']?>" class="btn btn-sm" style="background:#f59e0b;color:#fff;display:inline-flex;align-items:center;gap:4px" title="Resend verification email"><svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> Resend</a>
+        <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="resend_verify"><input type="hidden" name="id" value="<?=$c['id']?>"><button type="submit" class="btn btn-sm" style="background:#f59e0b;color:#fff;display:inline-flex;align-items:center;gap:4px" title="Resend verification email"><svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg> Resend</button></form>
         <?php endif;?>
-        <a href="index.php?p=customers&action=delete&id=<?=$c['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete?">Delete</a>
+        <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?=$c['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete?">Delete</button></form>
       </div></td>
     </tr>
     <?php endforeach;?>

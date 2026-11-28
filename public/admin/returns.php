@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Returns Management
+ * BarakMediQ - Returns Management
  * Admin processes returns; customer requests are auto-populated
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -12,8 +12,9 @@ requireStaff();
 $errors = [];
 
 // ── Reject a pending customer return request ──
-if (getInt('reject_pending')) {
-    $rid = getInt('reject_pending');
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && postInt('reject_pending')) {
+    verifyCsrf();
+    $rid = postInt('reject_pending');
     $ret = $db->findOne('returns', fn($r) => (int)$r['id'] === (int)$rid && ($r['status']??'') === 'pending');
     if ($ret) {
         $db->update('returns', fn($r) => (int)$r['id'] === (int)$rid, [
@@ -115,78 +116,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Already returned: ' . implode(', ', $alreadyReturnedItems) . '. Cannot return an item twice.';
         }
 
-        if ($existRid && empty($errors)) {
-            // Update existing pending return to processed
-            $db->update('returns', fn($r) => (int)$r['id'] === (int)$existRid, [
-                'status'         => 'processed',
-                'reason'         => $reason,
-                'refund_amount'  => $refund,
-                'stock_adjusted' => ($restock === 'yes') ? 1 : 0,
-                'created_by'     => $_SESSION['admin_id'] ?? 0,
-                'updated_at'     => date('Y-m-d H:i:s'),
-            ]);
-            $retId = $existRid;
-            // Remove old return_items and re-insert with selected items
-            $db->delete('return_items', fn($ri) => (int)($ri['return_id']??0) === (int)$retId);
-        } elseif (!$existRid && empty($errors)) {
-            // Check for duplicate return on this entire sale (belt-and-suspenders)
-            $existing = $db->findOne('returns',
-                fn($r) => (int)($r['sale_id']??0) === (int)$saleId && ($r['status']??'') === 'processed');
-            if ($existing && count($itemIds) === $db->count('sales_items', fn($si) => (int)($si['sale_id']??0) === (int)$saleId)) {
-                $errors[] = 'All items from invoice ' . invNo($saleId) . ' have already been returned.';
-            }
-        }
-
         if (empty($errors)) {
-            if (!$existRid) {
-                $retId = $db->insert('returns', [
-                    'sale_id'        => $saleId,
-                    'reason'         => $reason,
-                    'refund_amount'  => $refund,
-                    'status'         => 'processed',
-                    'stock_adjusted' => ($restock === 'yes') ? 1 : 0,
-                    'created_by'     => $_SESSION['admin_id'] ?? 0,
-                    'created_at'     => date('Y-m-d H:i:s'),
-                ]);
-            }
+            $doReturn = function() use ($db, $existRid, $saleId, $reason, $refund, $restock, $retItems) {
+                if ($existRid) {
+                    $db->update('returns', fn($r) => (int)$r['id'] === (int)$existRid, [
+                        'status'         => 'processed',
+                        'reason'         => $reason,
+                        'refund_amount'  => $refund,
+                        'stock_adjusted' => ($restock === 'yes') ? 1 : 0,
+                        'created_by'     => $_SESSION['admin_id'] ?? 0,
+                        'updated_at'     => date('Y-m-d H:i:s'),
+                    ]);
+                    $retId = $existRid;
+                    $db->delete('return_items', fn($ri) => (int)($ri['return_id']??0) === (int)$retId);
+                } else {
+                    $retId = $db->insert('returns', [
+                        'sale_id'        => $saleId,
+                        'reason'         => $reason,
+                        'refund_amount'  => $refund,
+                        'status'         => 'processed',
+                        'stock_adjusted' => ($restock === 'yes') ? 1 : 0,
+                        'created_by'     => $_SESSION['admin_id'] ?? 0,
+                        'created_at'     => date('Y-m-d H:i:s'),
+                    ]);
+                }
 
-            foreach ($retItems as $ri) {
-                $db->insert('return_items', [
-                    'return_id'    => $retId,
-                    'sale_item_id' => $ri['id'],
-                    'quantity'     => $ri['quantity'],
-                    'price'        => $ri['price'],
-                ]);
-                // Only adjust stock if item is not damaged/expired
-                if ($restock === 'yes') {
-                    $batch  = $db->findOne('batches', fn($b) => (int)$b['id'] === (int)($ri['batch_id'] ?? 0));
-                    if ($batch) {
-                        $medId_r  = (int)($ri['medicine_id'] ?? 0);
-                        $retQty   = (int)($ri['quantity'] ?? 0);
-                        // Capture total medicine stock BEFORE update
-                        $totalBefore_r = (int)array_sum(array_column(
-                            $db->find('batches', fn($bx) => (int)($bx['medicine_id']??0) === $medId_r), 'quantity'
-                        ));
-                        $totalAfter_r  = $totalBefore_r + $retQty;
-                        $newQty = (int)($batch['quantity'] ?? 0) + $retQty;
-                        $db->update('batches', fn($b) => (int)$b['id'] === (int)$ri['batch_id'], [
-                            'quantity'   => $newQty,
-                            'updated_at' => date('Y-m-d H:i:s'),
-                        ]);
-                        $db->insert('stock_adjustments', [
-                            'batch_id'    => (int)($ri['batch_id'] ?? 0),
-                            'medicine_id' => $medId_r,
-                            'type'        => 'add',
-                            'quantity'    => $retQty,
-                            'reason'      => 'Return RET-' . str_pad($retId,4,'0',STR_PAD_LEFT) . ': ' . $reason,
-                            'old_qty'     => $totalBefore_r,
-                            'new_qty'     => $totalAfter_r,
-                            'user_id'     => $_SESSION['admin_id'] ?? 0,
-                            'created_at'  => date('Y-m-d H:i:s'),
-                        ]);
+                foreach ($retItems as $ri) {
+                    $db->insert('return_items', [
+                        'return_id'    => $retId,
+                        'sale_item_id' => $ri['id'],
+                        'quantity'     => $ri['quantity'],
+                        'price'        => $ri['price'],
+                    ]);
+                    if ($restock === 'yes') {
+                        $bid = (int)($ri['batch_id'] ?? 0);
+                        $batch = method_exists($db, 'lockForUpdate')
+                            ? $db->lockForUpdate('batches', $bid)
+                            : $db->findOne('batches', fn($b) => (int)$b['id'] === $bid);
+                        if ($batch) {
+                            $medId_r  = (int)($ri['medicine_id'] ?? 0);
+                            $retQty   = (int)($ri['quantity'] ?? 0);
+                            $totalBefore_r = (int)array_sum(array_column(
+                                $db->find('batches', fn($bx) => (int)($bx['medicine_id']??0) === $medId_r), 'quantity'
+                            ));
+                            $totalAfter_r  = $totalBefore_r + $retQty;
+                            $newQty = (int)($batch['quantity'] ?? 0) + $retQty;
+                            $db->update('batches', fn($b) => (int)$b['id'] === $bid, [
+                                'quantity'   => $newQty,
+                                'updated_at' => date('Y-m-d H:i:s'),
+                            ]);
+                            $db->insert('stock_adjustments', [
+                                'batch_id'    => $bid,
+                                'medicine_id' => $medId_r,
+                                'type'        => 'add',
+                                'quantity'    => $retQty,
+                                'reason'      => 'Return RET-' . str_pad($retId,4,'0',STR_PAD_LEFT) . ': ' . $reason,
+                                'old_qty'     => $totalBefore_r,
+                                'new_qty'     => $totalAfter_r,
+                                'user_id'     => $_SESSION['admin_id'] ?? 0,
+                                'created_at'  => date('Y-m-d H:i:s'),
+                            ]);
+                        }
                     }
                 }
-            }
+            };
+
+            if (method_exists($db, 'transaction')) $db->transaction($doReturn);
+            else $doReturn();
 
             $stockNote = $restock === 'yes' ? ' Stock restored.' : ' Stock NOT restored (damaged/expired/written off).';
             setFlash('success', 'Return processed. Refund: ₹' . number_format((float)$refund, 2) . $stockNote);
@@ -266,8 +262,7 @@ adminHeader('Returns', 'returns');
                data-retid="<?=$r['id']?>" data-saleid="<?=$r['sale_id']?>" data-reason="<?=e($r['reason']??'')?>">
               Process
             </a>
-            <a href="index.php?p=returns&reject_pending=<?=$r['id']?>" class="btn btn-ghost btn-sm"
-               style="color:var(--red)" data-confirm="Reject this return request?">Reject</a>
+            <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="reject_pending" value="<?=$r['id']?>"><button type="submit" class="btn btn-ghost btn-sm" style="color:var(--red)" data-confirm="Reject this return request?">Reject</button></form>
           </div>
         </td>
       </tr>
@@ -461,12 +456,13 @@ function loadReturnItems(saleId) {
     var retIds = returnedItemsMap[saleId] || [];
     list.innerHTML = items.map(function(si) {
         var med = medMap[si.medicine_id] || {};
+        var medNm = String(med.name||'Unknown').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
         var isReturned = retIds.indexOf(parseInt(si.id)) >= 0;
         var chip = isReturned ? '<span class="chip chip-red" style="font-size:.65rem">Already returned</span>' : '';
         return '<label style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--g3);cursor:' + (isReturned?'not-allowed':'pointer') + ';' + (isReturned?'opacity:.5':'') + '">' +
-            '<input type="checkbox" name="item_ids[]" value="' + si.id + '" ' + (isReturned?'disabled':'') + ' style="width:16px;height:16px;accent-color:var(--navy)">' +
-            '<span class="fw-600">' + (med.name||'Unknown') + '</span>' +
-            '<span class="text-muted text-sm">Qty: ' + si.quantity + '</span>' +
+            '<input type="checkbox" name="item_ids[]" value="' + parseInt(si.id,10) + '" ' + (isReturned?'disabled':'') + ' style="width:16px;height:16px;accent-color:var(--navy)">' +
+            '<span class="fw-600">' + medNm + '</span>' +
+            '<span class="text-muted text-sm">Qty: ' + parseInt(si.quantity,10) + '</span>' +
             '<span class="fw-600" style="margin-left:auto;color:var(--navy)">' + parseFloat(si.price||0).toFixed(2) + '</span>' +
             chip + '</label>';
     }).join('');
@@ -505,9 +501,10 @@ function confirmReturn() {
     var stockTxt = restock === 'yes'
         ? '<span style="color:var(--green);font-weight:600">Stock WILL be restored</span>'
         : '<span style="color:var(--red);font-weight:600">Stock will NOT be restored (item discarded)</span>';
+    var esc = function(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
     document.getElementById('confirmDetails').innerHTML =
-        '<p><strong>Items:</strong> ' + names.join(', ') + '</p>' +
-        '<p><strong>Reason:</strong> ' + reason + '</p>' +
+        '<p><strong>Items:</strong> ' + esc(names.join(', ')) + '</p>' +
+        '<p><strong>Reason:</strong> ' + esc(reason) + '</p>' +
         '<p><strong>Stock:</strong> ' + stockTxt + '</p>';
     openModal('retConfirm');
 }

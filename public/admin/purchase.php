@@ -50,53 +50,67 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='receive_po'){
         if ($mrpCheck <= 0) $receiveErrors[] = 'MRP required for ' . $medName . '. Enter the selling price per unit.';
     }
     if(empty($receiveErrors)){
-        foreach($poItemsArr as $poi){
-            $iid = (int)$poi['id'];
-            $bd  = $batchData[$iid] ?? $batchData[(string)$iid] ?? [];
-            $medId  = (int)($poi['medicine_id'] ?? 0);
-            $med    = $db->findOne('medicines', fn($m) => (int)$m['id'] === $medId);
-            $bno    = trim($bd['batch_no'] ?? '');
-            if(!$bno) $bno = 'BN-'.strtoupper(substr(md5($medId.date('Ymd')),0,6));
-            $exp    = trim($bd['expiry_date'] ?? '');
-            $mfg    = trim($bd['mfg_date']    ?? '');
-            $mrp    = (float)($bd['mrp']           > 0 ? $bd['mrp']           : ($poi['price'] ?? 0));
-            $pp     = (float)($bd['purchase_price'] > 0 ? $bd['purchase_price'] : $mrp);
-            $qty    = max(1,(int)($bd['qty'] ?? $poi['quantity']));
-            // Use == (loose) for existBatch — MySQL may return string IDs
-            $existBatch = $db->findOne('batches', fn($b) => (int)$b['medicine_id'] == $medId && trim($b['batch_no']) === $bno);
-            if($existBatch){
-                $newQty = (int)($existBatch['quantity'] ?? 0) + $qty;
-                // Capture total BEFORE update
-                $totalBeforeEx = (int)array_sum(array_column($db->find('batches', fn($b) => (int)($b['medicine_id']??0) === $medId), 'quantity'));
-                $totalAfterEx  = $totalBeforeEx + $qty;
-                $db->update('batches', fn($b) => (int)$b['id'] === (int)$existBatch['id'], [
-                    'quantity'       => $newQty,
-                    'mrp'            => $mrp,
-                    'purchase_price' => $pp,
-                    'expiry_date'    => $exp,
-                    'updated_at'     => date('Y-m-d H:i:s'),
-                ]);
-                $db->insert('stock_adjustments',['batch_id'=>(int)$existBatch['id'],'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBeforeEx,'new_qty'=>$totalAfterEx,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
-            } else {
-                // Capture total BEFORE insert
-                $totalBefore   = (int)array_sum(array_column($db->find('batches', fn($b) => (int)($b['medicine_id']??0) === $medId), 'quantity'));
-                $totalAfterNew = $totalBefore + $qty;
-                $batId = $db->insert('batches', [
-                    'medicine_id'    => $medId,
-                    'batch_no'       => $bno,
-                    'quantity'       => $qty,
-                    'mrp'            => $mrp,
-                    'purchase_price' => $pp,
-                    'expiry_date'    => $exp,
-                    'mfg_date'       => $mfg ?: null,
-                    'supplier_id'    => $po['supplier_id'] ?? null,
-                    'created_at'     => date('Y-m-d H:i:s'),
-                ]);
-                $db->insert('stock_adjustments',['batch_id'=>$batId,'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBefore,'new_qty'=>$totalAfterNew,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
+        $doReceive = function() use ($db, $pid, $po, $poItemsArr, $batchData) {
+            $lockedPo = method_exists($db, 'lockForUpdate')
+                ? $db->lockForUpdate('purchase_orders', $pid)
+                : $db->findOne('purchase_orders', fn($p) => (int)$p['id'] === (int)$pid);
+            if (!$lockedPo || ($lockedPo['status'] ?? '') === 'received') {
+                throw new RuntimeException('Order already received or not found.');
             }
-            $db->update('po_items', fn($i) => (int)$i['id'] === $iid, ['received_qty'=>$qty,'updated_at'=>date('Y-m-d H:i:s')]);
+            foreach($poItemsArr as $poi){
+                $iid = (int)$poi['id'];
+                $bd  = $batchData[$iid] ?? $batchData[(string)$iid] ?? [];
+                $medId  = (int)($poi['medicine_id'] ?? 0);
+                $bno    = trim($bd['batch_no'] ?? '');
+                if(!$bno) $bno = 'BN-'.strtoupper(substr(md5($medId.date('Ymd')),0,6));
+                $exp    = trim($bd['expiry_date'] ?? '');
+                $mfg    = trim($bd['mfg_date']    ?? '');
+                $mrp    = (float)($bd['mrp']           > 0 ? $bd['mrp']           : ($poi['price'] ?? 0));
+                $pp     = (float)($bd['purchase_price'] > 0 ? $bd['purchase_price'] : $mrp);
+                $qty    = max(1,(int)($bd['qty'] ?? $poi['quantity']));
+                $existBatch = $db->findOne('batches', fn($b) => (int)$b['medicine_id'] == $medId && trim($b['batch_no']) === $bno);
+                if($existBatch){
+                    $lockedBatch = method_exists($db, 'lockForUpdate')
+                        ? $db->lockForUpdate('batches', (int)$existBatch['id'])
+                        : $existBatch;
+                    $newQty = (int)($lockedBatch['quantity'] ?? 0) + $qty;
+                    $totalBeforeEx = (int)array_sum(array_column($db->find('batches', fn($b) => (int)($b['medicine_id']??0) === $medId), 'quantity'));
+                    $totalAfterEx  = $totalBeforeEx + $qty;
+                    $db->update('batches', fn($b) => (int)$b['id'] === (int)$existBatch['id'], [
+                        'quantity'       => $newQty,
+                        'mrp'            => $mrp,
+                        'purchase_price' => $pp,
+                        'expiry_date'    => $exp,
+                        'updated_at'     => date('Y-m-d H:i:s'),
+                    ]);
+                    $db->insert('stock_adjustments',['batch_id'=>(int)$existBatch['id'],'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBeforeEx,'new_qty'=>$totalAfterEx,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
+                } else {
+                    $totalBefore   = (int)array_sum(array_column($db->find('batches', fn($b) => (int)($b['medicine_id']??0) === $medId), 'quantity'));
+                    $totalAfterNew = $totalBefore + $qty;
+                    $batId = $db->insert('batches', [
+                        'medicine_id'    => $medId,
+                        'batch_no'       => $bno,
+                        'quantity'       => $qty,
+                        'mrp'            => $mrp,
+                        'purchase_price' => $pp,
+                        'expiry_date'    => $exp,
+                        'mfg_date'       => $mfg ?: null,
+                        'supplier_id'    => $po['supplier_id'] ?? null,
+                        'created_at'     => date('Y-m-d H:i:s'),
+                    ]);
+                    $db->insert('stock_adjustments',['batch_id'=>$batId,'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBefore,'new_qty'=>$totalAfterNew,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
+                }
+                $db->update('po_items', fn($i) => (int)$i['id'] === $iid, ['received_qty'=>$qty,'updated_at'=>date('Y-m-d H:i:s')]);
+            }
+            $db->update('purchase_orders',fn($p)=>(int)$p['id']===(int)$pid,['status'=>'received','received_at'=>date('Y-m-d H:i:s'),'updated_at'=>date('Y-m-d H:i:s')]);
+        };
+        try {
+            if (method_exists($db, 'transaction')) $db->transaction($doReceive);
+            else $doReceive();
+        } catch (Throwable $e) {
+            setFlash('danger', $e->getMessage());
+            header('Location: index.php?p=purchase'); exit;
         }
-        $db->update('purchase_orders',fn($p)=>(int)$p['id']===(int)$pid,['status'=>'received','received_at'=>date('Y-m-d H:i:s'),'updated_at'=>date('Y-m-d H:i:s')]);
         // Notify supplier
         $sup=$db->findOne('suppliers',fn($s)=>$s['id']==($po['supplier_id']??0));
         $supUser=$db->findOne('supplier_users',fn($u)=>($u['supplier_id']??0)==($po['supplier_id']??0));
@@ -404,11 +418,12 @@ function buildReceiveForm(poId) {
     var html = '';
     poItems.forEach(function(poi){
         var med = _medMapData[poi.medicine_id] || {};
+        var medNm = String(med.name||'Medicine').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
         var price = parseFloat(poi.price||0).toFixed(2);
         var mrpVal = parseFloat(poi.mrp||poi.price||0).toFixed(2);
         html +=
             '<div style="border:1px solid var(--g3);border-radius:var(--rl);padding:14px;margin-bottom:12px;background:var(--g1)">' +
-            '<div class="fw-600" style="margin-bottom:10px;color:var(--navy)">'+(med.name||'Medicine')+' <span style="color:var(--g5);font-size:.75rem;font-weight:400">— PO Qty: '+parseInt(poi.quantity||0)+'</span></div>' +
+            '<div class="fw-600" style="margin-bottom:10px;color:var(--navy)">'+medNm+' <span style="color:var(--g5);font-size:.75rem;font-weight:400">— PO Qty: '+parseInt(poi.quantity||0)+'</span></div>' +
             '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
             '<div class="form-group" style="margin:0"><label class="form-label text-xs">Batch Number <span class="req">*</span></label><input class="form-control" type="text" name="batch['+poi.id+'][batch_no]" placeholder="e.g. BA2026001" required></div>' +
             '<div class="form-group" style="margin:0"><label class="form-label text-xs">Qty Received <span class="req">*</span></label><input class="form-control" type="number" name="batch['+poi.id+'][qty]" value="'+parseInt(poi.quantity||0)+'" min="1" required></div>' +

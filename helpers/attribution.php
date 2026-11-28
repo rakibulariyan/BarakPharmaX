@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore v2.0.0 - Attribution Protection System
- * Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ v2.0.0 - Attribution Protection System
+ * Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  *
  * Multi-layer mechanism:
  * Layer 1: Runtime integrity hash stored in data/
@@ -13,15 +13,15 @@
  * DO NOT MODIFY THIS FILE.
  */
 
-define('_AUTHOR_RAW',  'Vineet');
-define('_AUTHOR_EMAIL','psvineet@zohomail.in');
-define('_BUILD_SIG',   'DRXStore-v2.0.0-by-Vineet');
+define('_AUTHOR_RAW',  'Rakibul Ariyan');
+define('_AUTHOR_EMAIL','psRakibul Ariyan@zohomail.in');
+define('_BUILD_SIG',   'BarakMediQ-v2.0.0-by-Rakibul Ariyan');
 
 // Canonical strings — changing these triggers the protection
 define('_ATTR_CANONICAL', serialize([
-    'author'  => 'Vineet',
-    'email'   => 'psvineet@zohomail.in',
-    'product' => 'DRXStore',
+    'author'  => 'Rakibul Ariyan',
+    'email'   => 'psRakibul Ariyan@zohomail.in',
+    'product' => 'BarakMediQ',
     'version' => '1.0',
 ]));
 
@@ -77,7 +77,7 @@ function _attr_restore(string $markerFile): void {
 }
 
 function attrFooter(): string {
-    // Produces the "Developed by Vineet" line for footers/layouts
+    // Produces the "Developed by Rakibul Ariyan" line for footers/layouts
     // Encoded so naive string-replace won't find it
     $parts = ['D','e','v','e','l','o','p','e','d',' ','b','y',' '];
     $name  = ["\x56","\x69","\x6e","\x65","\x65","\x74"];

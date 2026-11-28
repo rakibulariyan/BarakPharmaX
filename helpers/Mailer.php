@@ -1,9 +1,9 @@
 <?php
 /**
- * DRXStore - SMTP Mailer
+ * BarakMediQ - SMTP Mailer
  * Full SMTP implementation (no external dependencies)
  * Falls back to PHP mail() if SMTP not configured.
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 class Mailer {
     private array $cfg;
@@ -14,20 +14,24 @@ class Mailer {
 
     public static function fromSettings(): self {
         $cfg = getSettings();
+        $from = $cfg['smtp_from'] ?? ($cfg['store_email'] ?? '');
+        if (!filter_var($from, FILTER_VALIDATE_EMAIL)) {
+            $from = filter_var(ADMIN_EMAIL, FILTER_VALIDATE_EMAIL) ? ADMIN_EMAIL : 'noreply@barakmediq.local';
+        }
         return new self([
             'host'     => $cfg['smtp_host']   ?? '',
             'port'     => (int)($cfg['smtp_port']   ?? 587),
             'user'     => $cfg['smtp_user']   ?? '',
             'pass'     => $cfg['smtp_pass']   ?? '',
-            'from'     => $cfg['smtp_from']   ?? ($cfg['store_email'] ?? ADMIN_EMAIL),
+            'from'     => $from,
             'name'     => $cfg['smtp_name']   ?? ($cfg['store_name']  ?? APP_NAME),
-            'secure'   => $cfg['smtp_secure'] ?? 'tls', // tls or ssl
+            'secure'   => $cfg['smtp_secure'] ?? 'tls', // tls, ssl, or none
         ]);
     }
 
     public function send(string $to, string $subject, string $htmlBody): bool {
-        // Use SMTP if configured, otherwise fall back to mail()
-        if (!empty($this->cfg['host']) && !empty($this->cfg['user'])) {
+        // Use SMTP if host is configured (supports unauthenticated local relays like Mailpit)
+        if (!empty($this->cfg['host'])) {
             return $this->sendSmtp($to, $subject, $htmlBody);
         }
         return $this->sendMail($to, $subject, $htmlBody);
@@ -37,7 +41,7 @@ class Mailer {
         $from = $this->cfg['from'] ?? ADMIN_EMAIL;
         $name = $this->cfg['name'] ?? APP_NAME;
         $headers  = "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n";
-        $headers .= "From: {$name} <{$from}>\r\nReply-To: {$from}\r\nX-Mailer: DRXStore\r\n";
+        $headers .= "From: {$name} <{$from}>\r\nReply-To: {$from}\r\nX-Mailer: BarakMediQ\r\n";
         return @mail($to, $subject, $body, $headers);
     }
 
@@ -62,7 +66,7 @@ class Mailer {
 
         $socket = @fsockopen($host_str, $port, $errno, $errstr, $timeout);
         if (!$socket) {
-            error_log("DRXStore SMTP: Cannot connect to {$host}:{$port} - {$errstr}");
+            error_log("BarakMediQ SMTP: Cannot connect to {$host}:{$port} - {$errstr}");
             // Fallback to mail()
             return $this->sendMail($to, $subject, $htmlBody);
         }
@@ -94,18 +98,20 @@ class Mailer {
                 $recv();
             }
 
-            // AUTH LOGIN
-            $send("AUTH LOGIN");
-            $recv();
-            $send(base64_encode($user));
-            $recv();
-            $send(base64_encode($pass));
-            $authR = $recv();
+            // AUTH LOGIN (only when credentials are provided; local relays like Mailpit don't require auth)
+            if ($user !== '') {
+                $send("AUTH LOGIN");
+                $recv();
+                $send(base64_encode($user));
+                $recv();
+                $send(base64_encode($pass));
+                $authR = $recv();
 
-            if (strpos($authR, '235') === false) {
-                fclose($socket);
-                error_log("DRXStore SMTP AUTH failed: {$authR}");
-                return $this->sendMail($to, $subject, $htmlBody);
+                if (strpos($authR, '235') === false) {
+                    fclose($socket);
+                    error_log("BarakMediQ SMTP AUTH failed: {$authR}");
+                    return $this->sendMail($to, $subject, $htmlBody);
+                }
             }
 
             // Envelope
@@ -125,7 +131,7 @@ class Mailer {
             $headers .= "Subject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\n";
             $headers .= "MIME-Version: 1.0\r\n";
             $headers .= "Content-Type: multipart/alternative; boundary=\"{$boundary}\"\r\n";
-            $headers .= "X-Mailer: DRXStore/" . APP_VERSION . "\r\n";
+            $headers .= "X-Mailer: BarakMediQ/" . APP_VERSION . "\r\n";
             $headers .= "Date: " . date('r') . "\r\n";
 
             $body = "--{$boundary}\r\n";
@@ -151,15 +157,15 @@ class Mailer {
 
         } catch (Exception $e) {
             if (is_resource($socket)) fclose($socket);
-            error_log("DRXStore SMTP error: " . $e->getMessage());
+            error_log("BarakMediQ SMTP error: " . $e->getMessage());
             return $this->sendMail($to, $subject, $htmlBody);
         }
     }
 
     public static function test(string $to, array $config): array {
         $mailer = new self($config);
-        $body   = mailTemplate('Test Email', '<p>This is a test email from DRXStore. If you received this, your SMTP settings are working correctly.</p><p><strong>Sent at:</strong> ' . date('d M Y, h:i A') . '</p>');
-        $ok     = $mailer->send($to, 'DRXStore SMTP Test', $body);
+        $body   = mailTemplate('Test Email', '<p>This is a test email from BarakMediQ. If you received this, your SMTP settings are working correctly.</p><p><strong>Sent at:</strong> ' . date('d M Y, h:i A') . '</p>');
+        $ok     = $mailer->send($to, 'BarakMediQ SMTP Test', $body);
         return ['success' => $ok, 'message' => $ok ? 'Test email sent successfully!' : 'Failed to send. Check SMTP credentials.'];
     }
 }

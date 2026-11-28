@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Helper Functions
- * Developed by Vineet
+ * BarakMediQ - Helper Functions
+ * Developed by Rakibul Ariyan
  */
 
 /* ── Output ── */
@@ -178,6 +178,10 @@ function startSession(): void {
 function requireAdmin(): void {
     startSession();
     if (empty($_SESSION['admin_id'])) { header('Location: index.php?p=login'); exit; }
+    if (($_SESSION['admin_role'] ?? '') !== 'admin') {
+        setFlash('danger', 'Admin access required.');
+        header('Location: index.php?p=dashboard'); exit;
+    }
 }
 
 function requireStaff(): void {
@@ -204,7 +208,7 @@ function secureToken(): string { return bin2hex(random_bytes(32)); }
 
 /* ── Mail template ── */
 function mailTemplate(string $title, string $body): string {
-    $store = storeName(); $year = date('Y');
+    $store = e(storeName()); $year = date('Y'); $safeTitle = e($title);
     $adminEmail = storeEmail();
     return <<<HTML
 <!DOCTYPE html><html><head><meta charset="UTF-8"><style>
@@ -218,9 +222,9 @@ body{font-family:Arial,sans-serif;background:#f1f3f6;margin:0;padding:20px}
 code{background:#f1f3f6;padding:2px 6px;border-radius:4px;font-family:monospace}
 </style></head><body>
 <div class="wrap">
-  <div class="hdr"><h1>{$store}</h1><p>{$title}</p></div>
+  <div class="hdr"><h1>{$store}</h1><p>{$safeTitle}</p></div>
   <div class="body">{$body}</div>
-  <div class="footer">Developed with &#x1FAC0; by <strong>Vineet</strong> &nbsp;&bull;&nbsp; &copy; {$year} {$store}</div>
+  <div class="footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong> &nbsp;&bull;&nbsp; &copy; {$year} {$store}</div>
 </div></body></html>
 HTML;
 }
@@ -330,7 +334,7 @@ function sendStockAlertEmails(): void {
         $html .= '</ul>';
     }
 
-    $body = mailTemplate('Daily Inventory Alert — ' . date('d M Y'), $html . '<p>Please review and take necessary action from your DRXStore admin panel.</p>');
+    $body = mailTemplate('Daily Inventory Alert — ' . date('d M Y'), $html . '<p>Please review and take necessary action from your BarakMediQ admin panel.</p>');
     sendMail($to, 'Inventory Alert — ' . $store . ' — ' . date('d M Y'), $body);
 
     // Mark as sent for today

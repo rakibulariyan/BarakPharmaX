@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - JsonDB Engine
- * Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ - JsonDB Engine
+ * Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
 class JsonDB {
     private string $dir;

@@ -92,8 +92,36 @@ adminHeader('New Sale / POS','sales');
           <?php if($discAmt>0):?><div class="form-hint" style="color:var(--green)">Discount applied: -<?=money($discAmt)?></div><?php endif;?>
         </div>
       </div>
-      <!-- Payment method -->
-      <div class="form-section">Payment Method</div>
+      <button type="submit" class="btn btn-success w-full">Add to Cart</button>
+    </form>
+  </div></div>
+</div>
+
+<!-- Cart -->
+<div style="position:sticky;top:60px">
+<div class="card"><div class="card-hdr"><div class="card-title">Cart</div>
+  <?php if(!empty($_SESSION['cart'])):?><form method="POST" action="index.php?p=cart_clear" style="display:inline"><?=csrfField()?><button type="submit" class="btn btn-ghost btn-sm" style="color:var(--red)" data-confirm="Clear cart?">Clear</button></form><?php endif;?>
+</div>
+<?php if(empty($_SESSION['cart'])):?>
+  <div class="empty-state" style="padding:30px"><p>Cart is empty</p></div>
+<?php else:?>
+  <?php foreach($_SESSION['cart'] as $i=>$item):?>
+  <div class="cart-row">
+    <div style="flex:1;min-width:0"><div class="cart-name truncate"><?=e($item['name'])?></div><div class="cart-sub">Batch <?=e($item['batch'])?> | Qty <?=$item['qty']?> <?=money($item['mrp']??0)?></div></div>
+    <div class="fw-600 text-sm" style="white-space:nowrap"><?=money($item['price'])?></div>
+    <form method="POST" action="index.php?p=cart_remove" style="display:inline;margin-left:4px"><?=csrfField()?><input type="hidden" name="idx" value="<?=$i?>"><button type="submit" class="btn btn-danger btn-sm">Remove</button></form>
+  </div>
+  <?php endforeach;?>
+  <div class="cart-tots">
+    <div class="cart-tot-row"><span>Subtotal</span><span><?=money($cartSub)?></span></div>
+    <div class="cart-tot-row"><span>GST</span><span><?=money($cartGst)?></span></div>
+    <?php if($discAmt>0):?><div class="cart-tot-row" style="color:var(--green)"><span>Discount</span><span>-<?=money($discAmt)?></span></div><?php endif;?>
+    <div class="cart-tot-row grand"><span>Total</span><span><?=money($finalTotal)?></span></div>
+  </div>
+  <div style="padding:12px">
+    <form method="POST" action="index.php?p=finalize">
+      <?=csrfField()?>
+      <input type="hidden" name="discount_id" value="<?=$selDisc?>">
       <div class="form-group"><label class="form-label">Payment Method</label>
         <select class="form-control" name="payment_method" id="payment_method" onchange="togglePayment()">
           <option value="cash">Cash</option>
@@ -113,37 +141,6 @@ adminHeader('New Sale / POS','sales');
         </div>
         <div class="form-group"><label class="form-label">Cheque Date</label><input class="form-control" type="date" name="cheque_date"></div>
       </div>
-      <button type="submit" class="btn btn-success w-full">Add to Cart</button>
-    </form>
-  </div></div>
-</div>
-
-<!-- Cart -->
-<div style="position:sticky;top:60px">
-<div class="card"><div class="card-hdr"><div class="card-title">Cart</div>
-  <?php if(!empty($_SESSION['cart'])):?><a href="index.php?p=cart_clear" class="btn btn-ghost btn-sm" style="color:var(--red)" data-confirm="Clear cart?">Clear</a><?php endif;?>
-</div>
-<?php if(empty($_SESSION['cart'])):?>
-  <div class="empty-state" style="padding:30px"><p>Cart is empty</p></div>
-<?php else:?>
-  <?php foreach($_SESSION['cart'] as $i=>$item):?>
-  <div class="cart-row">
-    <div style="flex:1;min-width:0"><div class="cart-name truncate"><?=e($item['name'])?></div><div class="cart-sub">Batch <?=e($item['batch'])?> | Qty <?=$item['qty']?> <?=money($item['mrp']??0)?></div></div>
-    <div class="fw-600 text-sm" style="white-space:nowrap"><?=money($item['price'])?></div>
-    <a href="index.php?p=cart_remove&idx=<?=$i?>" class="btn btn-danger btn-sm" style="margin-left:4px">Remove</a>
-  </div>
-  <?php endforeach;?>
-  <div class="cart-tots">
-    <div class="cart-tot-row"><span>Subtotal</span><span><?=money($cartSub)?></span></div>
-    <div class="cart-tot-row"><span>GST</span><span><?=money($cartGst)?></span></div>
-    <?php if($discAmt>0):?><div class="cart-tot-row" style="color:var(--green)"><span>Discount</span><span>-<?=money($discAmt)?></span></div><?php endif;?>
-    <div class="cart-tot-row grand"><span>Total</span><span><?=money($finalTotal)?></span></div>
-  </div>
-  <div style="padding:12px">
-    <form method="POST" action="index.php?p=finalize">
-      <?=csrfField()?>
-      <input type="hidden" name="discount_id" value="<?=$selDisc?>">
-      <input type="hidden" name="discount_amt" value="<?=$discAmt?>">
       <button type="submit" class="btn btn-primary btn-block btn-lg">Generate Invoice</button>
     </form>
   </div>

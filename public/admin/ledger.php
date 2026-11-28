@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Account Ledger v2.0
+ * BarakMediQ - Account Ledger v2.0
  * SQL-powered — paginated, fast at 100k+ entries
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireAdmin();
@@ -39,7 +39,7 @@ function buildLedgerEntries($db, $fd, $td, $ftype): array {
                 FROM returns r
                 LEFT JOIN sales s ON s.id=r.sale_id
                 LEFT JOIN customers c ON c.id=s.customer_id
-                WHERE DATE(r.created_at) BETWEEN ? AND ? ORDER BY r.created_at DESC");
+                WHERE r.status='processed' AND DATE(r.created_at) BETWEEN ? AND ? ORDER BY r.created_at DESC");
             $rows->execute($dateVals);
             foreach ($rows->fetchAll() as $r)
                 $entries[] = ['date'=>$r['rdate'],'type'=>'return','ref'=>'RET-'.str_pad($r['id'],4,'0',STR_PAD_LEFT),'party'=>$r['cname'],'debit'=>(float)$r['refund_amount'],'credit'=>0,'note'=>'Return: '.($r['reason']??'')];
@@ -56,7 +56,7 @@ function buildLedgerEntries($db, $fd, $td, $ftype): array {
             $sup=$supMap[$p['supplier_id']??0]??null;
             $entries[]=['date'=>$p['po_date']??'','type'=>'purchase','ref'=>poNo($p['id']),'party'=>$sup['name']??'—','debit'=>(float)($p['total']??0),'credit'=>0,'note'=>'Purchase Order'];
         }
-        foreach($db->find('returns',function($r)use($fd,$td){$d=substr($r['created_at']??'',0,10);return($fd?$d>=$fd:true)&&$d<=$td;}) as $r){
+        foreach($db->find('returns',function($r)use($fd,$td){$d=substr($r['created_at']??'',0,10);return ($r['status']??'')==='processed'&&($fd?$d>=$fd:true)&&$d<=$td;}) as $r){
             $s=$db->findOne('sales',fn($s)=>$s['id']==($r['sale_id']??0));
             $cust=$s?($custMap[$s['customer_id']??0]??null):null;
             $entries[]=['date'=>substr($r['created_at']??'',0,10),'type'=>'return','ref'=>'RET-'.str_pad($r['id'],4,'0',STR_PAD_LEFT),'party'=>$cust['name']??'—','debit'=>(float)($r['refund_amount']??0),'credit'=>0,'note'=>'Return: '.($r['reason']??'')];
@@ -78,9 +78,9 @@ $net=$tCr-$tDb;
 // ── Exports ──
 if(get('export')==='csv'){
     header('Content-Type: text/csv');
-    header('Content-Disposition: attachment; filename="DRXStore_Ledger_'.date('Y-m-d').'.csv"');
+    header('Content-Disposition: attachment; filename="BarakMediQ_Ledger_'.date('Y-m-d').'.csv"');
     $fp=fopen('php://output','w');
-    fputcsv($fp,['DRXStore Account Ledger — '.storeName()]);
+    fputcsv($fp,['BarakMediQ Account Ledger — '.storeName()]);
     fputcsv($fp,['Export Date',date('d M Y H:i')]);
     fputcsv($fp,['Period',$fd?:'-','to',$td,'Type',$ftype]);
     fputcsv($fp,[]);
@@ -92,8 +92,8 @@ if(get('export')==='csv'){
 }
 if(get('export')==='excel'){
     header('Content-Type: application/vnd.ms-excel');
-    header('Content-Disposition: attachment; filename="DRXStore_Ledger_'.date('Y-m-d').'.xls"');
-    echo "DRXStore Ledger\nExport\t".date('d M Y H:i')."\n\nDate\tRef\tType\tParty\tNote\tDebit\tCredit\n";
+    header('Content-Disposition: attachment; filename="BarakMediQ_Ledger_'.date('Y-m-d').'.xls"');
+    echo "BarakMediQ Ledger\nExport\t".date('d M Y H:i')."\n\nDate\tRef\tType\tParty\tNote\tDebit\tCredit\n";
     foreach($entries as $e) echo dateF($e['date'])."\t".$e['ref']."\t".ucfirst($e['type'])."\t".$e['party']."\t".$e['note']."\t".($e['debit']>0?number_format($e['debit'],2):'')."\t".($e['credit']>0?number_format($e['credit'],2):'')."\n";
     echo "\t\t\t\tTOTALS\t".number_format($tDb,2)."\t".number_format($tCr,2)."\n\t\t\t\tNET\t".number_format($net,2)."\n";
     exit;

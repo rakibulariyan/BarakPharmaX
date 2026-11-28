@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Customer/Patient Login
- * Developed by Vineet
+ * BarakMediQ - Customer/Patient Login
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -42,6 +42,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 $cfg = getSettings();
+$flash = getFlash();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -67,6 +68,9 @@ $cfg = getSettings();
   <h2 class="auth-h2">Patient Sign In</h2>
   <p class="auth-sub">Access your purchase history and orders.</p>
 
+  <?php if ($flash): ?>
+  <div class="alert alert-<?=e($flash['type'])?>"><span class="alert-body"><?=e($flash['msg'])?></span></div>
+  <?php endif; ?>
   <?php if ($error): ?>
   <div class="alert alert-danger"><span class="alert-body"><?=e($error)?></span></div>
   <?php endif; ?>
@@ -75,17 +79,18 @@ $cfg = getSettings();
     <div class="form-group"><label class="form-label">Email Address</label>
       <input class="form-control" type="email" name="email" value="<?=e(post('email'))?>" required autofocus>
     </div>
-    <div class="form-group" style="margin-bottom:18px"><label class="form-label">Password</label>
-      <input class="form-control" type="password" name="password" required>
+    <div class="form-group" style="margin-bottom:18px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <label class="form-label" style="margin-bottom:0">Password</label>
+        <a href="index.php?p=forgot_password&portal=customer" style="font-size:.78rem;font-weight:500">Forgot password?</a>
+      </div>
+      <input class="form-control" type="password" name="password" required style="margin-top:6px">
     </div>
     <button type="submit" class="btn btn-block btn-lg" style="background:#581c87;color:#fff;border:none;border-radius:var(--r);padding:10px;font-size:.9rem;font-weight:600;cursor:pointer">Sign In</button>
   </form>
 
   <div class="auth-divider" style="margin-top:16px">new patient?</div>
   <a href="index.php?p=cust_reg" class="btn btn-ghost btn-block">Create Account</a>
-  <p style="text-align:center;margin-top:12px;font-size:.78rem;color:var(--g5)">
-    Forgot password? Contact your pharmacy administrator.
-  </p>
   <div class="auth-divider" style="margin-top:10px">email not verified?</div>
   <a href="index.php?p=resend_verify" class="btn btn-ghost btn-block" style="font-size:.85rem">Resend Verification Email</a>
   <div class="auth-divider" style="margin-top:10px">other portals</div>
@@ -93,7 +98,7 @@ $cfg = getSettings();
     <a href="index.php?p=login" class="btn btn-ghost btn-sm">Admin</a>
     <a href="index.php?p=sup_login" class="btn btn-ghost btn-sm">Supplier</a>
   </div>
-  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Vineet</strong></div>
+  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong></div>
 </div>
 </div>
 <script src="<?=assetUrl('assets/js/app.js')?>"></script>

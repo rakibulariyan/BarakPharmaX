@@ -1,13 +1,13 @@
 <?php
 /**
- * DRXStore - Application Bootstrap
- * Developed by Vineet
+ * BarakMediQ - Application Bootstrap
+ * Developed by Rakibul Ariyan
  */
 
-if (!defined('APP_NAME'))    define('APP_NAME',    'DRXStore');
+if (!defined('APP_NAME'))    define('APP_NAME',    'BarakMediQ');
 if (!defined('APP_VERSION')) define('APP_VERSION', '2.0.0');
-if (!defined('APP_AUTHOR'))  define('APP_AUTHOR',  'Vineet');
-if (!defined('ADMIN_EMAIL')) define('ADMIN_EMAIL', 'psvineet@zohomail.in');
+if (!defined('APP_AUTHOR'))  define('APP_AUTHOR',  'Rakibul Ariyan');
+if (!defined('ADMIN_EMAIL')) define('ADMIN_EMAIL', 'psRakibul Ariyan@zohomail.in');
 
 if (!defined('ROOT'))     define('ROOT',     dirname(__DIR__));
 if (!defined('DATA_DIR')) define('DATA_DIR', ROOT . '/data');
@@ -48,7 +48,7 @@ require_once ROOT . '/helpers/attribution.php';
 function _drxFatalError(string $title, string $body, string $hint = ''): never {
     http_response_code(500);
     echo '<!DOCTYPE html><html><head><meta charset="utf-8">
-    <title>' . htmlspecialchars($title) . ' — DRXStore</title>
+    <title>' . htmlspecialchars($title) . ' — BarakMediQ</title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <style>
       *{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
@@ -99,7 +99,7 @@ if (file_exists($dbCfgFile)) {
             $db = new MySQLDB(
                 $dbCfg['host']     ?? 'localhost',
                 (int)($dbCfg['port']     ?? 3306),
-                $dbCfg['name']     ?? 'drxstore',
+                $dbCfg['name']     ?? 'BarakMediQ',
                 $dbCfg['user']     ?? 'root',
                 $dbCfg['password'] ?? ''
             );

@@ -1,6 +1,6 @@
 -- ============================================================
--- DRXStore v2.0.0 — Full MySQL Schema
--- Developed by Vineet | psvineet@zohomail.in
+-- BarakMediQ v2.0.0 — Full MySQL Schema
+-- Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
 -- Auto-generated from MySQLDB::tableSchema()
 -- Run this to create all tables on a fresh database.
 -- ============================================================
@@ -344,6 +344,20 @@ CREATE INDEX IF NOT EXISTS idx_is_read ON patient_messages(is_read);
 
 CREATE INDEX IF NOT EXISTS idx_supplier_id ON supplier_messages(supplier_id);
 CREATE INDEX IF NOT EXISTS idx_status ON supplier_messages(status);
+
+-- ── Password Resets ─────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS `password_resets` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `portal` VARCHAR(20) NOT NULL,
+  `user_id` INT NOT NULL,
+  `email` VARCHAR(255) NOT NULL,
+  `token` VARCHAR(100) NOT NULL,
+  `expires_at` DATETIME NOT NULL,
+  `used_at` DATETIME DEFAULT NULL,
+  `created_at` DATETIME
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE INDEX IF NOT EXISTS idx_token ON password_resets(token);
+CREATE INDEX IF NOT EXISTS idx_portal_user ON password_resets(portal, user_id);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

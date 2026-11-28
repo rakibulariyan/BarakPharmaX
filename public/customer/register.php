@@ -28,7 +28,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         ]);
         // Send verification email
         $store=storeName(); $vurl=siteUrl('verify',['token'=>$token]);
-        $body=mailWrap("Verify Your Email","<p>Dear {$name},</p><p>Thank you for registering at <strong>{$store}</strong>!</p><p>Please click the button below to verify your email address:</p><a href='{$vurl}' class='btn'>Verify My Email</a><p>Or copy this link:<br><code>{$vurl}</code></p><p>If you did not register, ignore this email.</p>");
+        $body=mailWrap("Verify Your Email","<p>Dear ".e($name).",</p><p>Thank you for registering at <strong>".e($store)."</strong>!</p><p>Please click the button below to verify your email address:</p><a href='{$vurl}' class='btn'>Verify My Email</a><p>Or copy this link:<br><code>{$vurl}</code></p><p>If you did not register, ignore this email.</p>");
         sendMail($email,"Verify Your Email — {$store}",$body);
         setFlash('success','Account created successfully! A verification link has been sent to ' . $email . '. Please verify your email before logging in.');
         header('Location: index.php?p=cust_login'); exit;
@@ -57,6 +57,6 @@ $cfg=getSettings();
   </form>
   <div class="auth-divider" style="margin-top:14px">already registered?</div>
   <a href="index.php?p=cust_login" class="btn btn-ghost btn-block">Sign In</a>
-  <div class="auth-footer mt-2">Developed with 🫀 by <strong>Vineet</strong></div>
+  <div class="auth-footer mt-2">Developed with 🫀 by <strong>Rakibul Ariyan</strong></div>
 </div></div>
 <script src="<?php echo assetUrl('assets/js/app.js'); ?>"></script></body></html>

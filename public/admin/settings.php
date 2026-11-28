@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Settings with SMTP Mail Configuration
- * Developed by Vineet
+ * BarakMediQ - Settings with SMTP Mail Configuration
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -173,7 +173,7 @@ if(get('action')==='backup_mysql'){
 
         // ── Build a fully phpMyAdmin & mysqldump compatible SQL dump ──
         $lines = [];
-        $lines[] = "-- DRXStore MySQL Backup";
+        $lines[] = "-- BarakMediQ MySQL Backup";
         $lines[] = "-- Generated   : ".date('Y-m-d H:i:s');
         $lines[] = "-- Database    : {$dbName}";
         $lines[] = "-- App Version : ".APP_NAME." v".APP_VERSION;
@@ -246,10 +246,10 @@ if(get('action')==='backup_mysql'){
         $lines[] = "SET FOREIGN_KEY_CHECKS = 1;";
         $lines[] = "SET UNIQUE_CHECKS = 1;";
         $lines[] = "";
-        $lines[] = "-- DRXStore backup complete. Tables: ".count($tables).". Generated: ".date('Y-m-d H:i:s');
+        $lines[] = "-- BarakMediQ backup complete. Tables: ".count($tables).". Generated: ".date('Y-m-d H:i:s');
 
         $out = implode("\n", $lines);
-        $filename = 'drxstore_backup_'.$dbName.'_'.date('Ymd_His').'.sql';
+        $filename = 'BarakMediQ_backup_'.$dbName.'_'.date('Ymd_His').'.sql';
 
         if(ob_get_length()) ob_clean();
         header('Content-Type: application/octet-stream');
@@ -283,12 +283,16 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='restore_mysql'){
         setFlash('danger','Only .sql files are accepted.');
         header('Location: index.php?p=settings'); exit;
     }
+    if(($_FILES['sql_file']['size'] ?? 0) > 20 * 1024 * 1024){
+        setFlash('danger','SQL file exceeds 20 MB limit.');
+        header('Location: index.php?p=settings'); exit;
+    }
     $sqlContent = file_get_contents($_FILES['sql_file']['tmp_name']);
     if(!$sqlContent || strlen($sqlContent) < 50){
         setFlash('danger','SQL file is empty or too small to be a valid backup.');
         header('Location: index.php?p=settings'); exit;
     }
-    // Accept DRXStore backups OR any valid SQL file (e.g. phpMyAdmin exports)
+    // Accept BarakMediQ backups OR any valid SQL file (e.g. phpMyAdmin exports)
     $looksLikeSql = (
         stripos($sqlContent, 'CREATE TABLE') !== false ||
         stripos($sqlContent, 'INSERT INTO')  !== false ||
@@ -425,6 +429,12 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='restore_mysql'){
             $upper16 = strtoupper(substr($trimmed, 0, 16));
             if (strpos($upper16, 'CREATE DATABASE') === 0) continue;
             if (strtoupper(substr($trimmed, 0, 4)) === 'USE ') continue;
+            // Reject dangerous privilege/file/routine SQL statements
+            if (preg_match('/^\s*(GRANT|REVOKE|CREATE\s+USER|DROP\s+USER|ALTER\s+USER|SET\s+GLOBAL|CREATE\s+FUNCTION|CREATE\s+PROCEDURE|CREATE\s+TRIGGER)\b/i', $trimmed)
+                || preg_match('/\b(INTO\s+OUTFILE|INTO\s+DUMPFILE|LOAD_FILE\s*\()\b/i', $trimmed)) {
+                $restErrors[] = 'Blocked unsafe SQL statement: ' . substr($trimmed, 0, 80);
+                continue;
+            }
             try {
                 $pdo->exec($trimmed);
                 $count++;
@@ -614,7 +624,7 @@ adminHeader('Settings','settings');
           <div class="form-group"><label class="form-label">Port</label><input class="form-control" type="number" name="smtp_port" value="<?=e($cfg['smtp_port']??587)?>" placeholder="587"></div>
         </div>
         <div class="form-row-2">
-          <div class="form-group"><label class="form-label">SMTP Username</label><input class="form-control" type="email" name="smtp_user" value="<?=e($cfg['smtp_user']??'')?>" placeholder="you@gmail.com"></div>
+          <div class="form-group"><label class="form-label">SMTP Username</label><input class="form-control" type="text" name="smtp_user" value="<?=e($cfg['smtp_user']??'')?>" placeholder="you@gmail.com (blank for Mailpit)"></div>
           <div class="form-group"><label class="form-label">SMTP Password</label><input class="form-control" type="password" name="smtp_pass" placeholder="Leave blank to keep existing"></div>
         </div>
         <div class="form-row-2">
@@ -625,11 +635,13 @@ adminHeader('Settings','settings');
           <select class="form-control" name="smtp_secure">
             <option value="tls"  <?=($cfg['smtp_secure']??'tls')==='tls'?'selected':''?>>TLS (Port 587) — Recommended</option>
             <option value="ssl"  <?=($cfg['smtp_secure']??'')==='ssl'?'selected':''?>>SSL (Port 465)</option>
-            <option value="none" <?=($cfg['smtp_secure']??'')==='none'?'selected':''?>>None (Not Recommended)</option>
+            <option value="none" <?=($cfg['smtp_secure']??'')==='none'?'selected':''?>>None (Local Mailpit / Dev)</option>
           </select>
         </div>
-        <div class="flex gap-2">
+        <div class="flex gap-2" style="flex-wrap:wrap">
           <button type="submit" class="btn btn-primary">Save SMTP</button>
+          <button type="button" class="btn btn-ghost" onclick="var f=this.form;f.smtp_host.value='127.0.0.1';f.smtp_port.value='1025';f.smtp_user.value='';f.smtp_pass.value='';f.smtp_secure.value='none';if(!f.smtp_from.value)f.smtp_from.value='noreply@barakmediq.local';">Use Local Mailpit (127.0.0.1:1025)</button>
+          <a href="http://127.0.0.1:8025" target="_blank" rel="noopener" class="btn btn-ghost">Open Mailpit UI</a>
         </div>
       </form>
       <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--g3)">
@@ -673,7 +685,7 @@ adminHeader('Settings','settings');
         <form method="POST" enctype="multipart/form-data"><?=csrfField()?><input type="hidden" name="action" value="restore_mysql">
           <div class="form-group"><label class="form-label">Upload .sql File</label>
             <input class="form-control" type="file" name="sql_file" accept=".sql" required>
-            <div class="form-hint">Accepts DRXStore backups or phpMyAdmin exports.</div>
+            <div class="form-hint">Accepts BarakMediQ backups or phpMyAdmin exports.</div>
           </div>
           <button type="submit" class="btn btn-danger" onclick="return confirm('This will OVERWRITE all current data.\n\nAre you absolutely sure?')">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
@@ -697,7 +709,7 @@ adminHeader('Settings','settings');
             <div class="form-group"><label class="form-label">Port</label><input class="form-control" type="number" id="mig_port" value="3306"></div>
           </div>
           <div class="form-row-2">
-            <div class="form-group"><label class="form-label">Database Name <span class="req">*</span></label><input class="form-control" type="text" id="mig_name" placeholder="drxstore"></div>
+            <div class="form-group"><label class="form-label">Database Name <span class="req">*</span></label><input class="form-control" type="text" id="mig_name" placeholder="BarakMediQ"></div>
             <div class="form-group"><label class="form-label">Username</label><input class="form-control" type="text" id="mig_user" value="root"></div>
           </div>
           <div class="form-row-2">
@@ -768,9 +780,7 @@ function testMigration(){
   });
 }
 function startMigration(){
-  if(!confirm('This will migrate ALL your JSON data to MySQL and switch storage. Your JSON files will remain as backup.
-
-Proceed?')) return;
+  if(!confirm('This will migrate ALL your JSON data to MySQL and switch storage. Your JSON files will remain as backup.\n\nProceed?')) return;
   var btn=document.getElementById('migStartBtn');
   var res=document.getElementById('migResult');
   btn.disabled=true; btn.textContent='Migrating...';

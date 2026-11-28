@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Admin Dashboard
- * Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ - Admin Dashboard
+ * Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT . '/config/app.php';
@@ -11,16 +11,18 @@ requireStaff();
 // Send daily stock alert email (once per day)
 if (($_SESSION['admin_role']??'') === 'admin') { sendStockAlertEmails(); }
 
+$cfg       = getSettings();
+$expDays   = max(1, (int)($cfg['expiry_days'] ?? EXPIRY_DAYS));
 $today     = date('Y-m-d');
 $thisMonth = date('Y-m');
-$warnD     = date('Y-m-d', strtotime('+' . EXPIRY_DAYS . ' days'));
+$warnD     = date('Y-m-d', strtotime('+' . $expDays . ' days'));
 
 $allSales    = $db->table('sales');
 $todaySales  = array_filter($allSales, fn($s) => ($s['sale_date']??'') === $today);
 $monthSales  = array_filter($allSales, fn($s) => strpos($s['sale_date']??'', $thisMonth) === 0);
 $allReturns   = $db->table('returns');
-$returnedToday= array_filter($allReturns, fn($r) => substr($r['created_at']??'',0,10) === $today && in_array($r['status']??'',['processed','pending']));
-$returnedMonth= array_filter($allReturns, fn($r) => strpos($r['created_at']??'',$thisMonth)===0 && in_array($r['status']??'',['processed','pending']));
+$returnedToday= array_filter($allReturns, fn($r) => substr($r['created_at']??'',0,10) === $today && ($r['status']??'') === 'processed');
+$returnedMonth= array_filter($allReturns, fn($r) => strpos($r['created_at']??'',$thisMonth)===0 && ($r['status']??'') === 'processed');
 
 $totalRetRefund= (float)array_sum(array_column(array_filter($allReturns,fn($r)=>in_array($r['status']??'',['processed'])),'refund_amount'));
 $todayRetRefund= (float)array_sum(array_column(array_values($returnedToday),'refund_amount'));

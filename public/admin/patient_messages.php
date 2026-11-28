@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Patient Messages & Prescriptions (Admin/Staff)
- * Developed by Vineet
+ * BarakMediQ - Patient Messages & Prescriptions (Admin/Staff)
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';

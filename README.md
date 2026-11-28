@@ -1,12 +1,12 @@
-# DRXStore v2.0.0 — Complete Pharmacy Management System
-**Developed by Vineet | psvineet@zohomail.in**
+# BarakMediQ v2.0.0 — Complete Pharmacy Management System
+**Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in**
 
 ---
 
 ## 🚀 Quick Start (Termux / XAMPP / Any PHP Server)
 
-1. Extract `drxstore/` to your web root
-2. Open browser → `http://localhost/drxstore/`
+1. Extract `BarakMediQ/` to your web root
+2. Open browser → `http://localhost/BarakMediQ/`
 3. The **Setup Wizard** launches automatically on first run
 4. Complete 4 steps: Store Info → Admin Account → Storage → Confirm
 5. Login with your credentials
@@ -49,7 +49,7 @@
 - View purchase history with printable invoices
 - Submit return requests (store notified by email)
 - Profile management
-- Forgot password → contact `psvineet@zohomail.in`
+- Forgot password → contact `psRakibul Ariyan@zohomail.in`
 
 ### Security
 - BCrypt password hashing
@@ -77,7 +77,7 @@
 
 ## 📁 Structure
 ```
-drxstore/
+BarakMediQ/
 ├── index.php           ← Router (all pages via ?p=pagename)
 ├── config/app.php      ← Bootstrap & constants
 ├── helpers/
@@ -99,9 +99,9 @@ drxstore/
 ---
 
 ## 📧 Contact
-**Developer:** Vineet  
-**Email:** psvineet@zohomail.in  
+**Developer:** Rakibul Ariyan  
+**Email:** psRakibul Ariyan@zohomail.in  
 
 ---
 
-*DRXStore v2.0.0 — Built with ❤️ by Vineet*
+*BarakMediQ v2.0.0 — Built with ❤️ by Rakibul Ariyan*

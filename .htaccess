@@ -1,22 +1,19 @@
 Options -Indexes
 DirectoryIndex index.php
 
-# Block direct access to sensitive files
-<FilesMatch "\.(json|sql|log|tmp|bak|sh)$">
-    Order allow,deny
-    Deny from all
+# Block direct access to sensitive files and dotfiles
+<FilesMatch "(^\.|\.(json|sql|log|tmp|bak|sh)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
 
-# Block direct access to config/helpers/views/data directories
+# Block direct access to config/helpers/views/data/backups directories
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteBase /
-
-    # Block direct access to internal directories
-    RewriteRule ^(config|helpers|views|data)/ - [F,L]
-
-    # Optionally force all requests through index.php (uncomment if needed)
-    # RewriteCond %{REQUEST_FILENAME} !-f
-    # RewriteCond %{REQUEST_FILENAME} !-d
-    # RewriteRule ^(.*)$ index.php [QSA,L]
+    RewriteRule ^(config|helpers|views|data|backups)/ - [F,L]
 </IfModule>

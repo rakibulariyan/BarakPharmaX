@@ -1,6 +1,6 @@
 <?php
 /**
- * DRXStore - Supplier Portal: Purchase Orders
+ * BarakMediQ - Supplier Portal: Purchase Orders
  * Status flow: pending -> confirmed -> shipped (admin sets received)
  * Prices editable ONLY when pending. Locked after confirmation.
  */
@@ -19,7 +19,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
     $pid    = postInt('po_id');
     $status = post('status');
-    $po     = $db->findOne('purchase_orders', fn($p) => $p['id'] === $pid && ($p['supplier_id'] ?? 0) === $supId);
+    $po     = $db->findOne('purchase_orders', fn($p) => (int)$p['id'] === (int)$pid && (int)($p['supplier_id'] ?? 0) === (int)$supId);
+    if (!$po) {
+        setFlash('danger', 'Purchase order not found.');
+        header('Location: index.php?p=sup_orders'); exit;
+    }
     $current = $po['status'] ?? 'pending';
 
     // Handle save prices — sets status to price_updated (admin must confirm)
@@ -29,12 +33,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($prices as $item_id => $price) {
                 $item_id = (int)$item_id; $price = (float)$price;
                 if ($item_id > 0 && $price >= 0) {
-                    $db->update('po_items', fn($i) => $i['id'] === $item_id && ($i['po_id']??0) === $pid, ['price' => $price]);
+                    $db->update('po_items', fn($i) => (int)$i['id'] === $item_id && (int)($i['po_id']??0) === (int)$pid, ['price' => $price]);
                 }
             }
-            $items = $db->find('po_items', fn($i) => ($i['po_id']??0) === $pid);
+            $items = $db->find('po_items', fn($i) => (int)($i['po_id']??0) === (int)$pid);
             $total = array_sum(array_map(fn($i) => (float)($i['quantity']??0) * (float)($i['price']??0), $items));
-            $db->update('purchase_orders', fn($p) => $p['id'] === $pid, ['status'=>'price_updated','total' => $total, 'updated_at' => date('Y-m-d H:i:s')]);
+            $db->update('purchase_orders', fn($p) => (int)$p['id'] === (int)$pid && (int)($p['supplier_id'] ?? 0) === (int)$supId, ['status'=>'price_updated','total' => $total, 'updated_at' => date('Y-m-d H:i:s')]);
             // Notify admin store email
             $cfg = getSettings();
             $adminEmail = $cfg['store_email'] ?? storeEmail();

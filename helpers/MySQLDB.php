@@ -1,27 +1,67 @@
 <?php
 /**
- * DRXStore - MySQL PDO Adapter v2 (High Performance)
+ * BarakMediQ - MySQL PDO Adapter v2 (High Performance)
  * - All operations use SQL directly (no full table loads)
  * - Indexes auto-created on first boot
  * - Raw PDO exposed for SQL aggregation in reports/ledger
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 class MySQLDB {
     private PDO $pdo;
 
     public function __construct(string $host, int $port, string $name, string $user, string $pass) {
         $dsn = "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4";
+        $initCmdKey = defined('Pdo\\Mysql::ATTR_INIT_COMMAND') ? Pdo\Mysql::ATTR_INIT_COMMAND : PDO::MYSQL_ATTR_INIT_COMMAND;
         $this->pdo = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
-            PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4",
+            $initCmdKey                  => "SET NAMES utf8mb4",
         ]);
         $this->migrate();
     }
 
     /** Expose raw PDO for complex SQL queries in reports/analytics */
     public function pdo(): PDO { return $this->pdo; }
+
+    public function beginTransaction(): bool {
+        return $this->pdo->inTransaction() ? true : $this->pdo->beginTransaction();
+    }
+
+    public function commit(): bool {
+        return $this->pdo->inTransaction() ? $this->pdo->commit() : true;
+    }
+
+    public function rollBack(): bool {
+        return $this->pdo->inTransaction() ? $this->pdo->rollBack() : true;
+    }
+
+    public function inTransaction(): bool {
+        return $this->pdo->inTransaction();
+    }
+
+    public function transaction(callable $fn) {
+        $started = !$this->pdo->inTransaction();
+        if ($started) $this->pdo->beginTransaction();
+        try {
+            $res = $fn($this);
+            if ($started && $this->pdo->inTransaction()) $this->pdo->commit();
+            return $res;
+        } catch (Throwable $e) {
+            if ($started && $this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    public function lockForUpdate(string $t, int $id): ?array {
+        if (!array_key_exists($t, self::tableSchema())) {
+            throw new InvalidArgumentException("Invalid table: {$t}");
+        }
+        $stmt = $this->pdo->prepare("SELECT * FROM `{$t}` WHERE id = ? FOR UPDATE");
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
 
     public static function testConnection(string $host, int $port, string $name, string $user, string $pass): ?string {
         try {
@@ -274,6 +314,16 @@ class MySQLDB {
                 'created_by'   => 'INT',
                 'created_at'   => 'DATETIME',
             ],
+            'password_resets' => [
+                'id'         => 'INT AUTO_INCREMENT PRIMARY KEY',
+                'portal'     => 'VARCHAR(20) NOT NULL',
+                'user_id'    => 'INT NOT NULL',
+                'email'      => 'VARCHAR(255) NOT NULL',
+                'token'      => 'VARCHAR(100) NOT NULL',
+                'expires_at' => 'DATETIME NOT NULL',
+                'used_at'    => 'DATETIME DEFAULT NULL',
+                'created_at' => 'DATETIME',
+            ],
         ];
     }
 
@@ -296,6 +346,7 @@ class MySQLDB {
             'customer_purchase_log' => ['idx_customer_id'=>'(customer_id)', 'idx_sale_id'=>'(sale_id)'],
             'patient_messages'      => ['idx_customer_id'=>'(customer_id)', 'idx_is_read'=>'(is_read)'],
             'supplier_messages'     => ['idx_supplier_id'=>'(supplier_id)', 'idx_status'=>'(status)'],
+            'password_resets'       => ['idx_token'=>'(token)', 'idx_portal_user'=>'(portal, user_id)'],
         ];
     }
 
@@ -357,15 +408,30 @@ class MySQLDB {
 
     // ── CRUD: All operations use SQL directly — no full table loads ──────────
 
+    private function assertTable(string $t): void {
+        if (!array_key_exists($t, self::tableSchema())) {
+            throw new InvalidArgumentException("Invalid table: {$t}");
+        }
+    }
+
+    private function assertCol(string $c): void {
+        if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $c)) {
+            throw new InvalidArgumentException("Invalid column: {$c}");
+        }
+    }
+
     public function table(string $t): array {
+        $this->assertTable($t);
         try { return $this->pdo->query("SELECT * FROM `{$t}`")->fetchAll(); }
         catch (Exception $e) { return []; }
     }
 
     public function insert(string $t, array $row): int {
+        $this->assertTable($t);
         unset($row['id']);
         $row = $this->sanitize($row);
         if (empty($row)) return 0;
+        foreach (array_keys($row) as $k) $this->assertCol((string)$k);
         $cols = implode(',', array_map(fn($k) => "`{$k}`", array_keys($row)));
         $phs  = implode(',', array_fill(0, count($row), '?'));
         $stmt = $this->pdo->prepare("INSERT INTO `{$t}` ({$cols}) VALUES ({$phs})");
@@ -375,9 +441,11 @@ class MySQLDB {
 
     /** Update directly via SQL — no full table scan */
     public function update(string $t, callable $w, array $p): int {
+        $this->assertTable($t);
         unset($p['id']);
         $p = $this->sanitize($p);
         if (empty($p)) return 0;
+        foreach (array_keys($p) as $k) $this->assertCol((string)$k);
         // Load only IDs matching condition (still needed for generic callable)
         // But for large tables, callers using simple id= patterns benefit from
         // the direct path; callable approach is kept for compatibility
@@ -406,9 +474,11 @@ class MySQLDB {
 
     /** Update by ID directly — fastest path, bypasses callable */
     public function updateById(string $t, int $id, array $p): int {
+        $this->assertTable($t);
         unset($p['id']);
         $p = $this->sanitize($p);
         if (empty($p)) return 0;
+        foreach (array_keys($p) as $k) $this->assertCol((string)$k);
         $sets = implode(',', array_map(fn($k) => "`{$k}`=?", array_keys($p)));
         $stmt = $this->pdo->prepare("UPDATE `{$t}` SET {$sets} WHERE id=?");
         $stmt->execute([...array_values($p), $id]);
@@ -417,10 +487,14 @@ class MySQLDB {
 
     /** Delete by ID directly — fastest path */
     public function deleteById(string $t, int $id): int {
-        return $this->pdo->prepare("DELETE FROM `{$t}` WHERE id=?")->execute([$id]) ? 1 : 0;
+        $this->assertTable($t);
+        $stmt = $this->pdo->prepare("DELETE FROM `{$t}` WHERE id=?");
+        $stmt->execute([$id]);
+        return $stmt->rowCount();
     }
 
     public function delete(string $t, callable $w): int {
+        $this->assertTable($t);
         $rows = $this->table($t); $n = 0;
         foreach ($rows as $r) {
             if ($w($r)) {
@@ -443,6 +517,7 @@ class MySQLDB {
 
     /** Fast SQL COUNT — no PHP loop */
     public function count(string $t, ?callable $w = null): int {
+        $this->assertTable($t);
         if ($w === null) {
             try { return (int)$this->pdo->query("SELECT COUNT(*) FROM `{$t}`")->fetchColumn(); }
             catch (Exception $e) { return 0; }
@@ -452,6 +527,8 @@ class MySQLDB {
 
     /** Fast SQL SUM — no PHP loop */
     public function sum(string $t, string $f, ?callable $w = null): float {
+        $this->assertTable($t);
+        $this->assertCol($f);
         if ($w === null) {
             try { return (float)($this->pdo->query("SELECT COALESCE(SUM(`{$f}`),0) FROM `{$t}`")->fetchColumn() ?? 0); }
             catch (Exception $e) { return 0.0; }

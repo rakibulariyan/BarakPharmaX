@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Secure File Server for prescriptions
+ * BarakMediQ - Secure File Server for prescriptions
  * Serves uploaded files (prescriptions) through PHP, avoiding direct web access 403s
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -32,10 +32,12 @@ $mime = match($ext) {
     'pdf'        => 'application/pdf',
     'jpg','jpeg' => 'image/jpeg',
     'png'        => 'image/png',
+    'webp'       => 'image/webp',
     'heic'       => 'image/heic',
     default      => 'application/octet-stream',
 };
 
+header('X-Content-Type-Options: nosniff');
 header('Content-Type: ' . $mime);
 header('Content-Length: ' . filesize($path));
 header('Content-Disposition: inline; filename="' . $fname . '"');

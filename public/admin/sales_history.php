@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Sales History v2.0
+ * BarakMediQ - Sales History v2.0
  * SQL-powered search, filter, count — no full table loads
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
@@ -23,7 +23,7 @@ if ($db instanceof MySQLDB) {
     if ($q) {
         // Search by invoice number or customer name
         $qlike = '%' . $q . '%';
-        $where[] = "(LPAD(s.id,8,'0') LIKE ? OR c.name LIKE ? OR CONCAT('DRX-',YEAR(s.sale_date),'-',LPAD(s.id,8,'0')) LIKE ?)";
+        $where[] = "(LPAD(s.id,5,'0') LIKE ? OR c.name LIKE ? OR CONCAT('DRX-',YEAR(s.sale_date),'-',LPAD(s.id,5,'0')) LIKE ?)";
         array_push($vals, $qlike, $qlike, $qlike);
     }
     if ($fd) { $where[] = "s.sale_date >= ?"; $vals[] = $fd; }

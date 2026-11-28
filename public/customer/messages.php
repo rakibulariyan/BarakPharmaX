@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Patient Portal: Messages & Prescriptions
- * Developed by Vineet
+ * BarakMediQ - Patient Portal: Messages & Prescriptions
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -32,12 +32,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (($hasFile || $normalUpload) && empty($errors)) {
         $allowed = ['jpg','jpeg','png','pdf','heic','webp'];
+        $allowedMimes = [
+            'jpg'  => ['image/jpeg'],
+            'jpeg' => ['image/jpeg'],
+            'png'  => ['image/png'],
+            'webp' => ['image/webp'],
+            'pdf'  => ['application/pdf'],
+            'heic' => ['image/heic', 'image/heif', 'application/octet-stream'],
+        ];
+        $checkMime = function(string $bytesOrPath, string $ext, bool $isFile) use ($allowedMimes): bool {
+            if (!class_exists('finfo')) return true;
+            $fi = new finfo(FILEINFO_MIME_TYPE);
+            $mime = $isFile ? $fi->file($bytesOrPath) : $fi->buffer($bytesOrPath);
+            return $mime && in_array($mime, $allowedMimes[$ext] ?? [], true);
+        };
 
         if ($hasFile) {
             // Base64 path — file was read into memory by JS, safe from ERR_UPLOAD_FILE_CHANGED
             $ext = strtolower(pathinfo($b64name, PATHINFO_EXTENSION));
             if (!in_array($ext, $allowed)) {
-                $errors[] = 'Only JPG, PNG, PDF files allowed.';
+                $errors[] = 'Only JPG, PNG, WEBP, HEIC, PDF files allowed.';
             } else {
                 // Strip data URI prefix if present (data:image/jpeg;base64,...)
                 $raw = preg_replace('/^data:[^;]+;base64,/', '', $b64data);
@@ -46,8 +60,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'File data is corrupt. Please try again.';
                 } elseif (strlen($decoded) > 10 * 1024 * 1024) {
                     $errors[] = 'File too large. Max 10 MB.';
+                } elseif (!$checkMime($decoded, $ext, false)) {
+                    $errors[] = 'Invalid file content for .' . strtoupper($ext) . ' upload.';
                 } else {
-                    $newName  = 'rx_' . $cid . '_' . time() . '.' . $ext;
+                    $newName  = 'rx_' . $cid . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
                     $destPath = $uploadDir . $newName;
                     if (file_put_contents($destPath, $decoded) !== false) {
                         $filePath = $newName;
@@ -63,11 +79,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $file = $_FILES['prescription'];
             $ext  = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
             if (!in_array($ext, $allowed)) {
-                $errors[] = 'Only JPG, PNG, PDF files allowed.';
+                $errors[] = 'Only JPG, PNG, WEBP, HEIC, PDF files allowed.';
             } elseif ($file['size'] > 10 * 1024 * 1024) {
                 $errors[] = 'File too large. Max 10 MB.';
+            } elseif (!$checkMime($file['tmp_name'], $ext, true)) {
+                $errors[] = 'Invalid file content for .' . strtoupper($ext) . ' upload.';
             } else {
-                $newName  = 'rx_' . $cid . '_' . time() . '.' . $ext;
+                $newName  = 'rx_' . $cid . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
                 $destPath = $uploadDir . $newName;
                 if (move_uploaded_file($file['tmp_name'], $destPath)) {
                     $filePath = $newName;

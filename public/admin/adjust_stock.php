@@ -7,19 +7,30 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!$bid)$errors[]='Select batch.'; if($qty<1)$errors[]='Qty must be > 0.'; if(!$reason)$errors[]='Reason required.';
     if(!in_array($type,['add','remove']))$errors[]='Invalid type.';
     if(empty($errors)){
-        $b=$db->findOne('batches',fn($b)=>(int)$b['id']===(int)$bid);
-        if(!$b){$errors[]='Batch not found.';}
-        elseif($type==='remove'&&$qty>($b['quantity']??0)){$errors[]='Cannot remove '.$qty.' — only '.($b['quantity']??0).' available.';}
-        else{
-            $nq=($b['quantity']??0)+($type==='add'?$qty:-$qty);
-            $medId_a = (int)($b['medicine_id']??0);
-            $totalBefore_a = (int)array_sum(array_column($db->find('batches', fn($bx) => (int)($bx['medicine_id']??0) === $medId_a), 'quantity'));
-            $totalAfter_a  = $totalBefore_a + ($type==='add' ? $qty : -$qty);
-            $db->update('batches',fn($b)=>(int)$b['id']===(int)$bid,['quantity'=>$nq]);
-            $db->insert('stock_adjustments',['batch_id'=>$bid,'medicine_id'=>$medId_a,'type'=>$type,'quantity'=>$qty,'reason'=>$reason,'old_qty'=>$totalBefore_a,'new_qty'=>max(0,$totalAfter_a),'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
-            $med=$medMap[$b['medicine_id']??0]??null;
-            setFlash('success',($type==='add'?'Added':'Removed').' '.$qty.' units for '.e($med['name']??'batch').'. New stock: '.$nq);
+        try {
+            $nq = 0; $medId_a = 0;
+            $doAdjust = function() use ($db, $bid, $type, $qty, $reason, &$nq, &$medId_a) {
+                $b = method_exists($db, 'lockForUpdate')
+                    ? $db->lockForUpdate('batches', $bid)
+                    : $db->findOne('batches', fn($b) => (int)$b['id'] === (int)$bid);
+                if (!$b) throw new RuntimeException('Batch not found.');
+                if ($type === 'remove' && $qty > (int)($b['quantity'] ?? 0)) {
+                    throw new RuntimeException('Cannot remove ' . $qty . ' — only ' . (int)($b['quantity'] ?? 0) . ' available.');
+                }
+                $nq = (int)($b['quantity'] ?? 0) + ($type === 'add' ? $qty : -$qty);
+                $medId_a = (int)($b['medicine_id'] ?? 0);
+                $totalBefore_a = (int)array_sum(array_column($db->find('batches', fn($bx) => (int)($bx['medicine_id'] ?? 0) === $medId_a), 'quantity'));
+                $totalAfter_a  = $totalBefore_a + ($type === 'add' ? $qty : -$qty);
+                $db->update('batches', fn($b) => (int)$b['id'] === (int)$bid, ['quantity' => $nq, 'updated_at' => date('Y-m-d H:i:s')]);
+                $db->insert('stock_adjustments', ['batch_id' => $bid, 'medicine_id' => $medId_a, 'type' => $type, 'quantity' => $qty, 'reason' => $reason, 'old_qty' => $totalBefore_a, 'new_qty' => max(0, $totalAfter_a), 'user_id' => $_SESSION['admin_id'] ?? 0, 'created_at' => date('Y-m-d H:i:s')]);
+            };
+            if (method_exists($db, 'transaction')) $db->transaction($doAdjust);
+            else $doAdjust();
+            $med = $medMap[$medId_a] ?? null;
+            setFlash('success', ($type === 'add' ? 'Added' : 'Removed') . ' ' . $qty . ' units for ' . e($med['name'] ?? 'batch') . '. New stock: ' . $nq);
             header('Location: index.php?p=adjust'); exit;
+        } catch (Throwable $e) {
+            $errors[] = $e->getMessage();
         }
     }
 }

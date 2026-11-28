@@ -1,7 +1,7 @@
 <?php
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 /**
- * DRXStore - Suppliers | Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ - Suppliers | Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireAdmin();
 $errors=[];

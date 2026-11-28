@@ -10,9 +10,9 @@ if(isset($_POST['discount_id'])){
     elseif($discVal===0) { unset($_SESSION['cart_disc']); unset($_SESSION['cart_disc_name']); }
 }
 if(!$mid||!$bid||$qty<1){setFlash('danger','Invalid input.');header('Location: index.php?p=sales');exit;}
-$med=$db->findOne('medicines',fn($m)=>$m['id']===$mid);
-$batch=$db->findOne('batches',fn($b)=>$b['id']===$bid);
-if(!$med||!$batch){setFlash('danger','Not found.');header('Location: index.php?p=sales');exit;}
+$med=$db->findOne('medicines',fn($m)=>(int)$m['id']===$mid);
+$batch=$db->findOne('batches',fn($b)=>(int)$b['id']===$bid && (int)($b['medicine_id']??0)===$mid);
+if(!$med||!$batch){setFlash('danger','Medicine or batch not found.');header('Location: index.php?p=sales');exit;}
 $today=date('Y-m-d');
 if(($batch['expiry_date']??'')<$today){setFlash('danger','Medicine expired.');header('Location: index.php?p=sales');exit;}
 if((float)($batch['mrp']??0)<=0){setFlash('danger','MRP not set for this batch. Please update the batch MRP before selling.');header('Location: index.php?p=sales');exit;}

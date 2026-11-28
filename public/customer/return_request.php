@@ -5,9 +5,10 @@ $cid=$_SESSION['cust_id']??0;
 $errors=[];
 $preselect=getInt('sale_id');
 $submitted = get('submitted') === '1';
-$myOrders=$db->find('sales',fn($s)=>($s['customer_id']??0)===$cid);
+$myOrders=$db->find('sales',fn($s)=>(int)($s['customer_id']??0)===(int)$cid);
 usort($myOrders,fn($a,$b)=>($b['id']??0)<=>($a['id']??0));
-$allItems=$db->table('sales_items');
+$myOrderIds=array_map(fn($o)=>(int)($o['id']??0),$myOrders);
+$allItems=empty($myOrderIds)?[]:$db->find('sales_items',fn($si)=>in_array((int)($si['sale_id']??0),$myOrderIds,true));
 $medMap=[]; foreach($db->table('medicines') as $m) $medMap[$m['id']]=$m;
 
 // Build map of already-returned item IDs (from processed/pending returns)
@@ -167,7 +168,8 @@ function loadCustReturnItems(sid){
   }
   list.innerHTML=returnable.map(function(i){
     var m=custMeds[i.medicine_id]||{};
-    return '<label style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--g3);cursor:pointer"><input type="checkbox" name="item_ids[]" value="'+i.id+'" style="width:14px;height:14px;accent-color:#7b2d8b"><span><strong>'+(m.name||'Unknown')+'</strong> &mdash; Qty: '+i.quantity+' &mdash; <span style="color:#7b2d8b;font-weight:600">'+parseFloat(i.price||0).toFixed(2)+'</span></span></label>';
+    var nm=String(m.name||'Unknown').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    return '<label style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--g3);cursor:pointer"><input type="checkbox" name="item_ids[]" value="'+parseInt(i.id,10)+'" style="width:14px;height:14px;accent-color:#7b2d8b"><span><strong>'+nm+'</strong> &mdash; Qty: '+parseInt(i.quantity,10)+' &mdash; <span style="color:#7b2d8b;font-weight:600">'+parseFloat(i.price||0).toFixed(2)+'</span></span></label>';
   }).join('');
   wrap.style.display='block';
 }

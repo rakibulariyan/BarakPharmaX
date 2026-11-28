@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Admin Login
- * Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ - Admin Login
+ * Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT . '/config/app.php';
@@ -41,6 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 $cfg = getSettings();
+$flash = getFlash();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -65,6 +66,9 @@ $cfg = getSettings();
   <h2 class="auth-h2">Admin Sign In</h2>
   <p class="auth-sub">Enter your credentials to access the dashboard.</p>
 
+  <?php if ($flash): ?>
+  <div class="alert alert-<?= e($flash['type']) ?>"><span class="alert-body"><?= e($flash['msg']) ?></span></div>
+  <?php endif; ?>
   <?php if ($error): ?>
   <div class="alert alert-danger"><span class="alert-body"><?= e($error) ?></span></div>
   <?php endif; ?>
@@ -76,8 +80,11 @@ $cfg = getSettings();
       <input class="form-control" type="text" name="login" value="<?= e(post('login')) ?>" required autofocus autocomplete="username">
     </div>
     <div class="form-group" style="margin-bottom:18px">
-      <label class="form-label">Password</label>
-      <input class="form-control" type="password" name="password" required autocomplete="current-password">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <label class="form-label" style="margin-bottom:0">Password</label>
+        <a href="index.php?p=forgot_password&portal=admin" style="font-size:.78rem;font-weight:500">Forgot password?</a>
+      </div>
+      <input class="form-control" type="password" name="password" required autocomplete="current-password" style="margin-top:6px">
     </div>
     <button type="submit" class="btn btn-primary btn-block btn-lg">Sign In</button>
   </form>
@@ -88,7 +95,7 @@ $cfg = getSettings();
     <a href="index.php?p=cust_login" class="btn btn-ghost btn-sm">Patient Login</a>
   </div>
 
-  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Vineet</strong></div>
+  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong></div>
 </div>
 </div>
 <script src="<?php echo assetUrl('assets/js/app.js'); ?>"></script>

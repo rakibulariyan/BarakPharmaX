@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore v1.0 - Front Controller
- * Works from root OR any subdirectory (drxstore, webroot, etc.)
- * Developed by Vineet
+ * BarakMediQ v1.0 - Front Controller
+ * Works from root OR any subdirectory (BarakMediQ, webroot, etc.)
+ * Developed by Rakibul Ariyan
  */
 
 // Buffer ALL output - prevents "headers already sent" from any warning/notice
@@ -53,13 +53,15 @@ if ($p === 'logout') {
 
 // Route map
 $routes = [
-    'setup'       => 'setup/wizard',
-    'login'       => 'admin/login',
-    'sup_login'   => 'supplier/login',
-    'cust_login'  => 'customer/login',
-    'cust_reg'      => 'customer/register',
-    'verify'        => 'customer/verify',
-    'resend_verify' => 'customer/resend_verify',
+    'setup'           => 'setup/wizard',
+    'login'           => 'admin/login',
+    'sup_login'       => 'supplier/login',
+    'cust_login'      => 'customer/login',
+    'cust_reg'        => 'customer/register',
+    'verify'          => 'customer/verify',
+    'resend_verify'   => 'customer/resend_verify',
+    'forgot_password' => 'auth/forgot_password',
+    'reset_password'  => 'auth/reset_password',
     // Admin
     'dashboard'   => 'admin/dashboard',
     'medicines'   => 'admin/medicines',

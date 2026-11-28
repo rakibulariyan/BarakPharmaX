@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Software Update System
+ * BarakMediQ - Software Update System
  * Safely applies a new version ZIP over the current installation
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -25,20 +25,27 @@ function listPhpFiles(string $dir, string $base=''): array {
 // ── Helper: extract ZIP to temp dir ──
 function extractUpdateZip(string $zipPath): array {
     if (!class_exists('ZipArchive')) return ['ok'=>false,'msg'=>'ZipArchive PHP extension not available.'];
+    if (@filesize($zipPath) > 50 * 1024 * 1024) return ['ok'=>false,'msg'=>'Update ZIP exceeds 50 MB limit.'];
     $zip = new ZipArchive;
     if ($zip->open($zipPath) !== true) return ['ok'=>false,'msg'=>'Cannot open ZIP file. File may be corrupt.'];
+    if ($zip->numFiles > 1000) {
+        $zip->close();
+        return ['ok'=>false,'msg'=>'ZIP contains too many entries (max 1000).'];
+    }
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $entry = str_replace('\\', '/', $zip->getNameIndex($i));
-        if ($entry === '' || str_starts_with($entry, '/') || preg_match('#(^|/)\.\.(?:/|$)#', $entry)) {
+        $stat  = $zip->statIndex($i);
+        $isSymlink = $stat && ((($stat['external_attributes'] ?? 0) >> 16) & 0xF000) === 0xA000;
+        if ($isSymlink || $entry === '' || str_starts_with($entry, '/') || preg_match('#(^|/)\.\.(?:/|$)#', $entry)) {
             $zip->close();
-            return ['ok'=>false,'msg'=>'ZIP contains an invalid path and was rejected.'];
+            return ['ok'=>false,'msg'=>'ZIP contains an invalid or unsafe path/symlink and was rejected.'];
         }
     }
     $tmpDir = sys_get_temp_dir().'/drxupdate_'.time();
     @mkdir($tmpDir, 0755, true);
     $zip->extractTo($tmpDir);
     $zip->close();
-    // Find the root folder inside the zip (may be drxstore_fixed/ or similar)
+    // Find the root folder inside the zip (may be BarakMediQ_fixed/ or similar)
     $items = glob($tmpDir.'/*');
     $root  = null;
     foreach($items as $i) {
@@ -51,7 +58,7 @@ function extractUpdateZip(string $zipPath): array {
         if(file_exists($tmpDir.'/index.php') && file_exists($tmpDir.'/config/app.php')) {
             $root = $tmpDir;
         } else {
-            return ['ok'=>false,'msg'=>'Could not find a valid DRXStore installation inside the ZIP. Expected index.php + config/app.php.'];
+            return ['ok'=>false,'msg'=>'Could not find a valid BarakMediQ installation inside the ZIP. Expected index.php + config/app.php.'];
         }
     }
     return ['ok'=>true,'root'=>$root,'tmp'=>$tmpDir];
@@ -92,7 +99,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='upload_update') {
         // Validate it's a ZIP
         $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
         if($ext !== 'zip') $errors[] = 'Only .zip files are accepted.';
-        elseif($file['size'] < 50000) $errors[] = 'File too small to be a valid DRXStore package.';
+        elseif($file['size'] < 50000) $errors[] = 'File too small to be a valid BarakMediQ package.';
         elseif($file['size'] > 20*1024*1024) $errors[] = 'File too large (max 20 MB).';
         else {
             // Save to temp
@@ -218,7 +225,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='apply_update') {
         if(!empty($failed)) {
             $result = ['step'=>'done','ok'=>false,'applied'=>$applied,'failed'=>$failed,'newVersion'=>$newVer,'skipped'=>$skipped];
         } else {
-            setFlash('success',"DRXStore updated to v{$newVer} successfully! {$applied} files updated. {$skipped} protected files skipped. Please clear your browser cache.");
+            setFlash('success',"BarakMediQ updated to v{$newVer} successfully! {$applied} files updated. {$skipped} protected files skipped. Please clear your browser cache.");
             header('Location: index.php?p=settings'); exit;
         }
     }
@@ -351,7 +358,7 @@ adminHeader('Software Update','settings');
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--navy)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </div>
         <div style="font-weight:700;font-size:.87rem;color:var(--navy);margin-bottom:3px">Upload ZIP</div>
-        <div style="font-size:.79rem;color:var(--g6);line-height:1.5">Upload the new DRXStore release ZIP from GitHub</div>
+        <div style="font-size:.79rem;color:var(--g6);line-height:1.5">Upload the new BarakMediQ release ZIP from GitHub</div>
       </div>
       <div style="background:var(--g1);border-radius:10px;padding:14px">
         <div style="width:32px;height:32px;border-radius:8px;background:var(--navy-dim);display:flex;align-items:center;justify-content:center;margin-bottom:10px">
@@ -383,13 +390,13 @@ adminHeader('Software Update','settings');
   <div class="card-body">
     <div class="alert alert-info" style="margin-bottom:16px"><span class="alert-body">
       <strong>Current version:</strong> <?=APP_NAME?> v<?=APP_VERSION?><br>
-      Download the latest release from <a href="https://github.com/Vptsh/drxstore/releases" target="_blank" rel="noopener" style="font-weight:700">github.com/Vptsh/drxstore/releases</a>
+      Download the latest release from <a href="https://github.com/Vptsh/BarakMediQ/releases" target="_blank" rel="noopener" style="font-weight:700">github.com/Vptsh/BarakMediQ/releases</a>
     </span></div>
     <form method="POST" enctype="multipart/form-data" id="uploadForm">
       <?=csrfField()?>
       <input type="hidden" name="action" value="upload_update">
       <div class="form-group">
-        <label class="form-label">DRXStore Release ZIP <span class="req">*</span></label>
+        <label class="form-label">BarakMediQ Release ZIP <span class="req">*</span></label>
         <input class="form-control" type="file" name="update_zip" accept=".zip" required id="zipInput">
         <div class="form-hint">Upload the .zip file downloaded from GitHub releases. Max 20 MB.</div>
       </div>
@@ -409,7 +416,8 @@ document.getElementById('zipInput') && document.getElementById('zipInput').addEv
     if(this.files[0]){
         var mb = (this.files[0].size/1024/1024).toFixed(2);
         fi.style.display='block';
-        fi.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:4px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline></svg><strong>' + this.files[0].name + '</strong> — ' + mb + ' MB';
+        var safeName = String(this.files[0].name).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        fi.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:4px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline></svg><strong>' + safeName + '</strong> — ' + mb + ' MB';
     }
 });
 document.getElementById('uploadForm') && document.getElementById('uploadForm').addEventListener('submit', function(){

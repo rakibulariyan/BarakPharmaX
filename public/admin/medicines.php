@@ -1,7 +1,7 @@
 <?php
 /**
- * DRXStore - Medicines with inline Import (CSV/XLSX) + Other category
- * Developed by Vineet
+ * BarakMediQ - Medicines with inline Import (CSV/XLSX) + Other category
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';
@@ -96,10 +96,13 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
 }
 
-if (get('action')==='delete'&&getInt('id')) {
-    $mid=getInt('id');
-    if($db->count('batches',fn($b)=>($b['medicine_id']??0)===$mid)){setFlash('danger','Cannot delete — has batches.');}
-    else{$db->delete('medicines',fn($m)=>$m['id']===$mid);setFlash('success','Deleted.');}
+if ($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='delete') {
+    verifyCsrf();
+    $mid=postInt('id');
+    if($mid){
+        if($db->count('batches',fn($b)=>($b['medicine_id']??0)===$mid)){setFlash('danger','Cannot delete — has batches.');}
+        else{$db->delete('medicines',fn($m)=>$m['id']===$mid);setFlash('success','Deleted.');}
+    }
     header('Location: index.php?p=medicines');exit;
 }
 
@@ -319,10 +322,11 @@ $cats=array_column($db->table('categories'),'name'); sort($cats);
       <div style="display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:flex-end;flex-wrap:wrap">
         <div class="form-group" style="margin:0"><label class="form-label">Select File (CSV or XLSX) <span class="req">*</span></label><input class="form-control" type="file" name="import_file" accept=".csv,.xlsx,.xls,.txt" required></div>
         <button type="submit" class="btn btn-primary">Preview</button>
-        <form method="POST" style="margin:0"><?=csrfField()?><input type="hidden" name="action" value="sample_csv"><button type="submit" class="btn btn-ghost">Download Sample CSV</button></form>
+        <button type="submit" form="sampleCsvForm" formnovalidate class="btn btn-ghost">Download Sample CSV</button>
       </div>
       <div class="form-hint" style="margin-top:8px">Columns: <strong>name</strong>, generic, company, category, hsn, gst (%), rack. First row must be headers.</div>
     </form>
+    <form id="sampleCsvForm" method="POST" style="display:none"><?=csrfField()?><input type="hidden" name="action" value="sample_csv"></form>
     <?php else:?>
     <div style="margin-bottom:12px"><strong><?=count($importPreview)?></strong> rows ready. Duplicates will be skipped automatically.</div>
     <div class="table-wrap" style="max-height:260px;overflow-y:auto"><table class="tbl">
@@ -379,7 +383,7 @@ $cats=array_column($db->table('categories'),'name'); sort($cats);
         <td><?=stockChip($stock)?></td>
         <td><div class="flex gap-1">
           <a href="index.php?p=medicines&action=edit&id=<?=$m['id']?>" class="btn btn-ghost btn-sm">Edit</a>
-          <a href="index.php?p=medicines&action=delete&id=<?=$m['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?=e($m['name'])?>?">Delete</a>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?=$m['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?=e($m['name'])?>&quot;?">Delete</button></form>
         </div></td>
       </tr>
       <?php endforeach;?>

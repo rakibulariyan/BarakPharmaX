@@ -20,7 +20,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 'verify_sent_at'=>date('Y-m-d H:i:s')
             ]);
             $store=storeName(); $vurl=siteUrl('verify',['token'=>$tok]);
-            $body=mailWrap("Verify Your Email","<p>Dear {$cust['name']},</p><p>You requested a new verification link for <strong>{$store}</strong>.</p><p>Please click the button below to verify your email address:</p><a href='{$vurl}' class='btn'>Verify My Email</a><p>Or copy this link:<br><code>{$vurl}</code></p><p>If you did not request this, ignore this email.</p>");
+            $body=mailWrap("Verify Your Email","<p>Dear ".e($cust['name']).",</p><p>You requested a new verification link for <strong>".e($store)."</strong>.</p><p>Please click the button below to verify your email address:</p><a href='{$vurl}' class='btn'>Verify My Email</a><p>Or copy this link:<br><code>{$vurl}</code></p><p>If you did not request this, ignore this email.</p>");
             sendMail($email,"Verify Your Email — {$store}",$body);
         }
         // Always show same message to prevent email enumeration
@@ -57,7 +57,7 @@ $cfg=getSettings(); $store=storeName();
   <?php endif;?>
   <div class="auth-divider" style="margin-top:14px">already verified?</div>
   <a href="index.php?p=cust_login" class="btn btn-ghost btn-block">Sign In</a>
-  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Vineet</strong></div>
+  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong></div>
 </div></div>
 <script src="<?=assetUrl('assets/js/app.js')?>"></script>
 </body></html>

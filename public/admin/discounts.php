@@ -4,6 +4,8 @@ require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'
 $errors=[];
 if($_SERVER['REQUEST_METHOD']==='POST'){
     verifyCsrf(); $act=post('action'); $id=postInt('id');
+    if($act==='delete'&&$id){$db->delete('discounts',fn($x)=>$x['id']===$id);setFlash('success','Deleted.');header('Location: index.php?p=discounts');exit;}
+    if($act==='toggle'&&$id){$d=$db->findOne('discounts',fn($x)=>$x['id']===$id);if($d)$db->update('discounts',fn($x)=>$x['id']===$id,['active'=>($d['active']?0:1)]);header('Location: index.php?p=discounts');exit;}
     $name=post('name'); $type=post('type','percent'); $val=postFloat('value'); $min=postFloat('min_amount');
     if(!$name)$errors[]='Name required.'; if($val<=0)$errors[]='Value must be > 0.'; if($type==='percent'&&$val>100)$errors[]='Max 100%.';
     if(empty($errors)){
@@ -13,8 +15,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         header('Location: index.php?p=discounts'); exit;
     }
 }
-if(get('action')==='delete'&&getInt('id')){$db->delete('discounts',fn($x)=>$x['id']===getInt('id'));setFlash('success','Deleted.');header('Location: index.php?p=discounts');exit;}
-if(get('action')==='toggle'&&getInt('id')){$d=$db->findOne('discounts',fn($x)=>$x['id']===getInt('id'));if($d)$db->update('discounts',fn($x)=>$x['id']===getInt('id'),['active'=>($d['active']?0:1)]);header('Location: index.php?p=discounts');exit;}
 $discs=$db->table('discounts');
 $edit=null; if(get('action')==='edit'&&getInt('id'))$edit=$db->findOne('discounts',fn($x)=>$x['id']===getInt('id'));
 adminHeader('Discounts','discounts');
@@ -34,8 +34,8 @@ adminHeader('Discounts','discounts');
       <td><?=($d['active']??0)?'<span class="chip chip-green">Active</span>':'<span class="chip chip-gray">Inactive</span>'?></td>
       <td><div class="flex gap-1">
         <a href="index.php?p=discounts&action=edit&id=<?=$d['id']?>" class="btn btn-ghost btn-sm">Edit</a>
-        <a href="index.php?p=discounts&action=toggle&id=<?=$d['id']?>" class="btn btn-ghost btn-sm"><?=($d['active']??0)?'Disable':'Enable'?></a>
-        <a href="index.php?p=discounts&action=delete&id=<?=$d['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete '<?=e($d['name'])?>'?">Delete</a>
+        <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?=$d['id']?>"><button type="submit" class="btn btn-ghost btn-sm"><?=($d['active']??0)?'Disable':'Enable'?></button></form>
+        <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?=$d['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete '<?=e($d['name'])?>'?">Delete</button></form>
       </div></td>
     </tr>
     <?php endforeach;?>

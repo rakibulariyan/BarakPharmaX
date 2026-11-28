@@ -1,8 +1,8 @@
 <?php
 /**
- * DRXStore - Supplier Portal: Contact Store
+ * BarakMediQ - Supplier Portal: Contact Store
  * Shows sent messages AND admin replies in a thread view
- * Developed by Vineet
+ * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php';

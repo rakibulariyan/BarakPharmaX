@@ -1,7 +1,7 @@
 <?php
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 /**
- * DRXStore - Batches/Stock | Developed by Vineet | psvineet@zohomail.in
+ * BarakMediQ - Batches/Stock | Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
 $medMap=[]; foreach($db->table('medicines') as $m) $medMap[$m['id']]=$m;
@@ -20,21 +20,35 @@ if (!empty($_GET['ajax']) && $_GET['ajax']==='batches') {
 
 if($_SERVER['REQUEST_METHOD']==='POST'){
     verifyCsrf(); $act=post('action'); $id=postInt('id');
+    if($act==='delete'&&$id){$db->delete('batches',fn($b)=>$b['id']===$id);setFlash('success','Batch deleted.');header('Location: index.php?p=batches');exit;}
     $mid=postInt('medicine_id'); $bno=post('batch_no'); $exp=post('expiry');
     $mfg=post('mfg_date'); $qty=postInt('qty'); $pp=postFloat('purchase_price'); $mrp=postFloat('mrp'); $sup=postInt('supplier_id')?:null;
     if(!$mid) $errors[]='Select medicine.';
     if(!$bno) $errors[]='Batch number required.';
     if(!$exp) $errors[]='Expiry date required.';
+    elseif($exp < $today) $errors[]='Expiry date cannot be in the past.';
+    if($mfg && $exp && $mfg > $exp) $errors[]='Mfg date cannot be after expiry date.';
     if($qty<=0) $errors[]='Qty must be > 0.';
     if($mrp<=0) $errors[]='MRP must be > 0.';
     if(empty($errors)){
         $data=['batch_no'=>$bno,'expiry_date'=>$exp,'mfg_date'=>$mfg,'quantity'=>$qty,'purchase_price'=>$pp,'mrp'=>$mrp,'supplier_id'=>$sup,'updated_at'=>date('Y-m-d H:i:s')];
-        if($act==='edit'&&$id){$db->update('batches',fn($b)=>$b['id']===$id,$data);setFlash('success','Batch updated.');}
+        if($act==='edit'&&$id){
+            $oldBatch=$db->findOne('batches',fn($b)=>(int)$b['id']===$id);
+            $oldQty=(int)($oldBatch['quantity']??0);
+            $db->update('batches',fn($b)=>(int)$b['id']===$id,$data);
+            if($oldBatch && $oldQty!==$qty){
+                $medId_b=(int)($oldBatch['medicine_id']??0);
+                $diff=$qty-$oldQty;
+                $totalAfter_b=(int)array_sum(array_column($db->find('batches',fn($bx)=>(int)($bx['medicine_id']??0)===$medId_b),'quantity'));
+                $totalBefore_b=max(0,$totalAfter_b-$diff);
+                $db->insert('stock_adjustments',['batch_id'=>$id,'medicine_id'=>$medId_b,'type'=>$diff>=0?'add':'remove','quantity'=>abs($diff),'reason'=>'Batch Edit: '.$bno,'old_qty'=>$totalBefore_b,'new_qty'=>$totalAfter_b,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
+            }
+            setFlash('success','Batch updated.');
+        }
         else{$data['medicine_id']=$mid;$data['created_at']=date('Y-m-d H:i:s');$db->insert('batches',$data);setFlash('success','Batch added.');}
         header('Location: index.php?p=batches');exit;
     }
 }
-if(get('action')==='delete'&&getInt('id')){$db->delete('batches',fn($b)=>$b['id']===getInt('id'));setFlash('success','Batch deleted.');header('Location: index.php?p=batches');exit;}
 
 $batches=$db->table('batches'); usort($batches,fn($a,$b)=>($b['id']??0)<=>($a['id']??0));
 $q=get('q'); $fst=get('status'); $fmid=getInt('filter_med');
@@ -92,13 +106,13 @@ adminHeader('Batches & Stock','batches');
         <td class="text-sm text-muted"><?=e($sup['name']??'—')?></td>
         <td><div class="flex gap-1">
           <a href="index.php?p=batches&action=edit&id=<?=$b['id']?>" class="btn btn-ghost btn-sm">Edit</a>
-          <a href="index.php?p=batches&action=delete&id=<?=$b['id']?>" class="btn btn-danger btn-sm" data-confirm="Delete?">Delete</a>
+          <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?=$b['id']?>"><button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete?">Delete</button></form>
         </div></td>
       </tr>
       <?php endforeach;?>
       </tbody>
     </table></div>
-    <?=pagerHtml($pag,'index.php?p=batches&q='.urlencode($q).'&status='.e($fst))?>
+    <?=pagerHtml($pag,'index.php?p=batches&q='.urlencode($q).'&status='.e($fst).($fmid?'&filter_med='.$fmid:''))?>
     <?php endif;?>
   </div>
 </div>
