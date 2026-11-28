@@ -66,7 +66,7 @@ portalHeader('My Orders','customer','cust_orders',$navItems,['name'=>'customer_n
 
     <!-- Bill To / Payment -->
     <?php $cu=$db->findOne('customers',fn($c)=>$c['id']===$cid); ?>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--g3);font-size:.83rem">
+    <div class="form-row-2" style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--g3);font-size:.83rem">
       <div>
         <div style="font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--g5);margin-bottom:5px">Bill To</div>
         <p class="fw-600"><?=e($cu['name']??'Patient')?></p>
@@ -149,8 +149,14 @@ portalHeader('My Orders','customer','cust_orders',$navItems,['name'=>'customer_n
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Invoice</th><th>Date</th><th>Payment</th><th class="tc">Items</th><th class="tr">Total</th><th></th></tr></thead>
     <tbody>
-    <?php foreach($myOrders as $s):
-      $ic=$db->count('sales_items',fn($si)=>($si['sale_id']??0)==$s['id']);
+    <?php
+    $custItemCounts = [];
+    foreach ($db->table('sales_items') as $si) {
+        $sid_ = (int)($si['sale_id'] ?? 0);
+        $custItemCounts[$sid_] = ($custItemCounts[$sid_] ?? 0) + 1;
+    }
+    foreach($myOrders as $s):
+      $ic = $custItemCounts[(int)$s['id']] ?? 0;
     ?>
     <tr>
       <td><span class="chip chip-purple"><?=invNo($s['id'])?></span></td>

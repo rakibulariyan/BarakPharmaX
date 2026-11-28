@@ -66,7 +66,7 @@ adminHeader('Batches & Stock','batches');
 ?>
 <div class="page-hdr">
   <div><div class="page-title"> Batches & Stock</div><div class="page-sub"><?=$db->count('batches')?> total batches</div></div>
-  <button class="btn btn-primary" onclick="openModal('bModal')">+ Add Batch</button>
+  <button type="button" class="btn btn-primary" onclick="openModal('bModal')">+ Add Batch</button>
 </div>
 <div class="card mb-2"><div class="card-body" style="padding:10px 16px">
   <form method="GET" class="flex gap-2 flex-wrap items-center">
@@ -117,7 +117,7 @@ adminHeader('Batches & Stock','batches');
   </div>
 </div>
 <div class="modal-overlay <?=($edit||!empty($errors))?'open':''?>" id="bModal">
-  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Batch</span><button class="modal-x" onclick="closeModal('bModal')">x</button></div>
+  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Batch</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('bModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?><input type="hidden" name="action" value="<?=$edit?'edit':'add'?>">
       <?php if($edit):?><input type="hidden" name="id" value="<?=$edit['id']?>"><?php endif;?>

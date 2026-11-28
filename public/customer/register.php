@@ -40,7 +40,9 @@ $cfg=getSettings();
 <title>Register — <?=e($cfg['store_name']??APP_NAME)?></title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="<?php echo assetUrl('assets/css/app.css'); ?>"></head><body>
+<script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);}catch(e){}})();</script>
+<link rel="stylesheet" href="<?php echo assetUrl('assets/css/app.css'); ?>">
+<link rel="stylesheet" href="<?php echo assetUrl('assets/css/erp-theme.css'); ?>"></head><body>
 <div class="auth-page">
 <div class="auth-card" style="max-width:440px">
   <div class="auth-logo"><div class="auth-logo-icon" style="background:#581c87"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div><div class="auth-logo-text"><h1><?=e($cfg['store_name']??APP_NAME)?></h1><p>Create Patient Account</p></div></div>

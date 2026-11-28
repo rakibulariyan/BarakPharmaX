@@ -27,8 +27,8 @@ if(get('export')==='csv'){
             $sup=$b['supplier_id']?($supMap[$b['supplier_id']]??null):null;
             $d=daysLeft($b['expiry_date']??'');
             fputcsv($fp,[
-                $med['name']??'—', $b['batch_no']??'', $b['expiry_date']??'',
-                $d<0?abs($d).'d ago':$d.'d', (int)($b['quantity']??0), $sup['name']??'—'
+                csvSafe($med['name']??'—'), csvSafe($b['batch_no']??''), $b['expiry_date']??'',
+                $d<0?abs($d).'d ago':$d.'d', (int)($b['quantity']??0), csvSafe($sup['name']??'—')
             ]);
         }
         fputcsv($fp,[]);
@@ -50,7 +50,7 @@ if(get('export')==='excel'){
             $med=$medMap[$b['medicine_id']??0]??null;
             $sup=$b['supplier_id']?($supMap[$b['supplier_id']]??null):null;
             $d=daysLeft($b['expiry_date']??'');
-            echo ($med['name']??'—')."\t".($b['batch_no']??'')."\t".($b['expiry_date']??'')."\t".($d<0?abs($d).'d ago':$d.'d')."\t".(int)($b['quantity']??0)."\t".($sup['name']??'—')."\n";
+            echo csvSafe($med['name']??'—')."\t".csvSafe($b['batch_no']??'')."\t".($b['expiry_date']??'')."\t".($d<0?abs($d).'d ago':$d.'d')."\t".(int)($b['quantity']??0)."\t".csvSafe($sup['name']??'—')."\n";
         }
         echo "\n";
     }

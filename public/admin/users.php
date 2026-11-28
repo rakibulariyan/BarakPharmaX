@@ -49,39 +49,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 setFlash('success', 'User updated.');
             } else {
                 $d['active'] = 1; $d['created_at'] = date('Y-m-d H:i:s');
-                $db->insert('users', $d);
+                $newUid = $db->insert('users', $d);
 
-                // ── Send credentials email to new staff member ──
-                if (!empty($email) && $pw) {
-                    $cfg = $db->findOne('settings', fn($x) => true) ?? [];
-                    $loginUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS']==='on'?'https':'http').'://'.$_SERVER['HTTP_HOST'].str_replace('index.php','',($_SERVER['SCRIPT_NAME']??'/'));
-                    $subject = storeName() . ' — Your Staff Account Credentials';
-                    $body  = "Hello {$name},\n\n";
-                    $body .= "Your staff account has been created at " . storeName() . ".\n\n";
-                    $body .= "Login Details:\n";
-                    $body .= "  URL      : {$loginUrl}\n";
-                    $body .= "  Username : {$uname}\n";
-                    $body .= "  Password : {$pw}\n";
-                    $body .= "  Role     : " . ucfirst($role) . "\n\n";
-                    $body .= "Please log in and change your password from Settings.\n\n";
-                    $body .= "— " . storeName() . " Admin Team";
+                // ── Send password setup link to new staff member (no plaintext password) ──
+                if (!empty($email) && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $tok = secureToken();
+                    $db->insert('password_resets', [
+                        'portal'     => 'admin',
+                        'user_id'    => (int)$newUid,
+                        'email'      => $email,
+                        'token'      => $tok,
+                        'expires_at' => date('Y-m-d H:i:s', time() + 86400),
+                        'used_at'    => null,
+                        'created_at' => date('Y-m-d H:i:s'),
+                    ]);
+                    $resetUrl = siteUrl('reset_password', ['token' => $tok]);
+                    $subject = storeName() . ' — Set Up Your Staff Account Password';
                     try {
                         $htmlBody = mailTemplate("Your Staff Account — " . storeName(),
-                            "<p>Hello <strong>" . htmlspecialchars($name) . "</strong>,</p>" .
-                            "<p>Your staff account has been created at <strong>" . storeName() . "</strong>.</p>" .
-                            "<table style='border-collapse:collapse;margin:16px 0'>" .
-                            "<tr><td style='padding:6px 14px 6px 0;color:#666;font-size:.88rem'>URL</td><td style='padding:6px 0;font-weight:600'>" . htmlspecialchars($loginUrl) . "</td></tr>" .
-                            "<tr><td style='padding:6px 14px 6px 0;color:#666;font-size:.88rem'>Username</td><td style='padding:6px 0;font-weight:600;font-family:monospace'>" . htmlspecialchars($uname) . "</td></tr>" .
-                            "<tr><td style='padding:6px 14px 6px 0;color:#666;font-size:.88rem'>Password</td><td style='padding:6px 0;font-weight:600;font-family:monospace'>" . htmlspecialchars($pw) . "</td></tr>" .
-                            "<tr><td style='padding:6px 14px 6px 0;color:#666;font-size:.88rem'>Role</td><td style='padding:6px 0;font-weight:600'>" . htmlspecialchars(ucfirst($role)) . "</td></tr>" .
-                            "</table>" .
-                            "<p style='color:#666;font-size:.88rem'>Please log in and change your password from Settings immediately.</p>"
+                            "<p>Hello <strong>" . e($name) . "</strong>,</p>" .
+                            "<p>Your staff account has been created at <strong>" . e(storeName()) . "</strong>.</p>" .
+                            "<p><strong>Username:</strong> <code>" . e($uname) . "</code> &nbsp;|&nbsp; <strong>Role:</strong> " . e(ucfirst($role)) . "</p>" .
+                            "<p>Click below to set your password (valid for 24 hours):</p>" .
+                            "<a href='{$resetUrl}' class='btn'>Set My Password</a>" .
+                            "<p style='color:#666;font-size:.85rem'>Or copy this link: <code>{$resetUrl}</code></p>"
                         );
                         $ok = sendMail($email, $subject, $htmlBody);
-                        if ($ok) setFlash('success', "User added. Credentials sent to {$email}.");
+                        if ($ok) setFlash('success', "User added. Password setup link sent to {$email}.");
                         else setFlash('success', "User added. (Email could not be sent — check SMTP settings.)");
                     } catch (Exception $e) {
-                        setFlash('success', "User added. (Email not sent: " . $e->getMessage() . ")");
+                        setFlash('success', "User added. (Email not sent.)");
                     }
                 } else {
                     setFlash('success', 'User added.');
@@ -336,7 +333,7 @@ adminHeader('Users & Accounts', 'users');
 <div class="modal-overlay <?=($editStaff||($tab==='staff'&&!empty($errors)))?'open':''?>" id="uModal">
   <div class="modal"><div class="modal-hdr">
     <span class="modal-title"><?=$editStaff?'Edit Staff User':'Add Staff / Admin'?></span>
-    <button class="modal-x" onclick="closeModal('uModal')">&#x2715;</button>
+    <button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('uModal')">&#x2715;</button>
   </div>
   <form method="POST"><div class="modal-body">
     <?=csrfField()?>
@@ -372,7 +369,7 @@ adminHeader('Users & Accounts', 'users');
 <div class="modal-overlay <?=($editSup||($tab==='suppliers'&&!empty($errors)))?'open':''?>" id="supModal">
   <div class="modal"><div class="modal-hdr">
     <span class="modal-title"><?=$editSup?'Edit Supplier Login':'Add Supplier Portal Login'?></span>
-    <button class="modal-x" onclick="closeModal('supModal')">&#x2715;</button>
+    <button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('supModal')">&#x2715;</button>
   </div>
   <form method="POST"><div class="modal-body">
     <?=csrfField()?>
@@ -415,7 +412,7 @@ adminHeader('Users & Accounts', 'users');
 <div class="modal-overlay open" id="ptModal">
   <div class="modal"><div class="modal-hdr">
     <span class="modal-title">Edit Patient Account</span>
-    <button class="modal-x" onclick="closeModal('ptModal')">&#x2715;</button>
+    <button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('ptModal')">&#x2715;</button>
   </div>
   <form method="POST"><div class="modal-body">
     <?=csrfField()?>

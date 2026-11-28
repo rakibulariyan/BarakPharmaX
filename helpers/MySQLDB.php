@@ -195,6 +195,9 @@ class MySQLDB {
                 'discount_amount' => 'DECIMAL(12,2)',
                 'discount_id'     => 'INT',
                 'grand_total'     => 'DECIMAL(12,2)',
+                'paid_amount'     => 'DECIMAL(12,2) DEFAULT 0',
+                'due_amount'      => 'DECIMAL(12,2) DEFAULT 0',
+                'payment_status'  => 'VARCHAR(20) DEFAULT "paid"',
                 'payment_method'  => 'VARCHAR(50)',
                 'upi_ref'         => 'VARCHAR(100)',
                 'cheque_no'       => 'VARCHAR(100)',
@@ -204,13 +207,15 @@ class MySQLDB {
                 'created_at'      => 'DATETIME',
             ],
             'sales_items' => [
-                'id'          => 'INT AUTO_INCREMENT PRIMARY KEY',
-                'sale_id'     => 'INT',
-                'medicine_id' => 'INT',
-                'batch_id'    => 'INT',
-                'quantity'    => 'INT',
-                'mrp'         => 'DECIMAL(10,2)',
-                'price'       => 'DECIMAL(12,2)',
+                'id'             => 'INT AUTO_INCREMENT PRIMARY KEY',
+                'sale_id'        => 'INT',
+                'medicine_id'    => 'INT',
+                'batch_id'       => 'INT',
+                'quantity'       => 'INT',
+                'purchase_price' => 'DECIMAL(10,2) DEFAULT 0',
+                'gst_percent'    => 'DECIMAL(5,2) DEFAULT 18',
+                'mrp'            => 'DECIMAL(10,2)',
+                'price'          => 'DECIMAL(12,2)',
             ],
             'purchase_orders' => [
                 'id'          => 'INT AUTO_INCREMENT PRIMARY KEY',
@@ -324,6 +329,16 @@ class MySQLDB {
                 'used_at'    => 'DATETIME DEFAULT NULL',
                 'created_at' => 'DATETIME',
             ],
+            'activity_logs' => [
+                'id'         => 'INT AUTO_INCREMENT PRIMARY KEY',
+                'user_id'    => 'INT DEFAULT 0',
+                'role'       => 'VARCHAR(30)',
+                'action'     => 'VARCHAR(80) NOT NULL',
+                'status'     => 'VARCHAR(30) NOT NULL',
+                'details'    => 'TEXT',
+                'ip'         => 'VARCHAR(45)',
+                'created_at' => 'DATETIME',
+            ],
         ];
     }
 
@@ -332,21 +347,22 @@ class MySQLDB {
         return [
             'sales'                 => ['idx_sale_date'=>'(sale_date)', 'idx_customer_id'=>'(customer_id)', 'idx_created_at'=>'(created_at)'],
             'sales_items'           => ['idx_sale_id'=>'(sale_id)', 'idx_medicine_id'=>'(medicine_id)', 'idx_batch_id'=>'(batch_id)'],
-            'batches'               => ['idx_medicine_id'=>'(medicine_id)', 'idx_expiry_date'=>'(expiry_date)', 'idx_quantity'=>'(quantity)'],
+            'batches'               => ['idx_medicine_id'=>'(medicine_id)', 'idx_expiry_date'=>'(expiry_date)', 'idx_quantity'=>'(quantity)', 'uniq_batch_med_no'=>'(medicine_id, batch_no)'],
             'medicines'             => ['idx_name'=>'(name)', 'idx_category'=>'(category)'],
             'purchase_orders'       => ['idx_supplier_id'=>'(supplier_id)', 'idx_po_date'=>'(po_date)', 'idx_status'=>'(status)'],
             'po_items'              => ['idx_po_id'=>'(po_id)', 'idx_medicine_id_po'=>'(medicine_id)'],
             'returns'               => ['idx_sale_id'=>'(sale_id)', 'idx_customer_id'=>'(customer_id)', 'idx_status'=>'(status)', 'idx_created_at'=>'(created_at)'],
             'return_items'          => ['idx_return_id'=>'(return_id)', 'idx_sale_item_id'=>'(sale_item_id)'],
-            'customers'             => ['idx_email'=>'(email)', 'idx_phone'=>'(phone)', 'idx_verified'=>'(verified)'],
-            'users'                 => ['idx_email'=>'(email)', 'idx_role'=>'(role)'],
-            'supplier_users'        => ['idx_supplier_id'=>'(supplier_id)'],
+            'customers'             => ['idx_email'=>'(email)', 'idx_phone'=>'(phone)', 'idx_verified'=>'(verified)', 'uniq_cust_email'=>'(email)'],
+            'users'                 => ['idx_email'=>'(email)', 'idx_role'=>'(role)', 'uniq_users_username'=>'(username)', 'uniq_users_email'=>'(email)'],
+            'supplier_users'        => ['idx_supplier_id'=>'(supplier_id)', 'uniq_sup_username'=>'(username)'],
             'stock_adjustments'     => ['idx_batch_id'=>'(batch_id)', 'idx_medicine_id'=>'(medicine_id)', 'idx_created_at'=>'(created_at)'],
             'login_attempts'        => ['idx_ip_context'=>'(ip, context)', 'idx_ts'=>'(ts)'],
             'customer_purchase_log' => ['idx_customer_id'=>'(customer_id)', 'idx_sale_id'=>'(sale_id)'],
             'patient_messages'      => ['idx_customer_id'=>'(customer_id)', 'idx_is_read'=>'(is_read)'],
             'supplier_messages'     => ['idx_supplier_id'=>'(supplier_id)', 'idx_status'=>'(status)'],
             'password_resets'       => ['idx_token'=>'(token)', 'idx_portal_user'=>'(portal, user_id)'],
+            'activity_logs'         => ['idx_action_created'=>'(action, created_at)'],
         ];
     }
 
@@ -358,6 +374,10 @@ class MySQLDB {
     }
 
     private function migrate(): void {
+        $marker = defined('DATA_DIR') ? DATA_DIR . '/.schema_v5' : null;
+        if ($marker && file_exists($marker)) {
+            return;
+        }
         foreach (self::tableSchema() as $tbl => $cols) {
             $defs = implode(', ', array_map(fn($c, $d) => "`{$c}` {$d}", array_keys($cols), $cols));
             $this->pdo->exec("CREATE TABLE IF NOT EXISTS `{$tbl}` ({$defs}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
@@ -386,7 +406,8 @@ class MySQLDB {
             } catch (Exception $e) { continue; }
             foreach ($indexes as $idxName => $cols) {
                 if (!in_array($idxName, $existingIdx)) {
-                    try { $this->pdo->exec("CREATE INDEX `{$idxName}` ON `{$tbl}` {$cols}"); }
+                    $uniq = str_starts_with($idxName, 'uniq_') ? 'UNIQUE ' : '';
+                    try { $this->pdo->exec("CREATE {$uniq}INDEX `{$idxName}` ON `{$tbl}` {$cols}"); }
                     catch (Exception $e) {} // Already exists or unsupported — ignore
                 }
             }
@@ -404,6 +425,9 @@ class MySQLDB {
                 }
             }
         } catch (Exception $e) {}
+        if ($marker && is_writable(dirname($marker))) {
+            @file_put_contents($marker, date('Y-m-d H:i:s'));
+        }
     }
 
     // ── CRUD: All operations use SQL directly — no full table loads ──────────

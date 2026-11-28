@@ -49,11 +49,11 @@ if (get('export') === 'csv') {
     fputcsv($fp, ['Rank', 'Medicine Name', 'Units Sold']);
     if ($db instanceof MySQLDB) {
         $topM = $db->pdo()->query("SELECT m.name, SUM(si.quantity) qty FROM sales_items si JOIN medicines m ON m.id=si.medicine_id GROUP BY si.medicine_id ORDER BY qty DESC LIMIT 20")->fetchAll();
-        $rank=1; foreach($topM as $r) fputcsv($fp,[$rank++,$r['name'],$r['qty']]);
+        $rank=1; foreach($topM as $r) fputcsv($fp,[$rank++,csvSafe($r['name']),$r['qty']]);
     } else {
         $allItems=$db->table('sales_items'); $medM=[]; foreach($db->table('medicines') as $m) $medM[$m['id']]=$m;
         $medQty=[]; foreach($allItems as $si){$mid=$si['medicine_id']??0;$medQty[$mid]=($medQty[$mid]??0)+($si['quantity']??0);} arsort($medQty); $rank=1;
-        foreach(array_slice($medQty,0,20,true) as $mid=>$u) fputcsv($fp,[$rank++,$medM[$mid]['name']??'?',$u]);
+        foreach(array_slice($medQty,0,20,true) as $mid=>$u) fputcsv($fp,[$rank++,csvSafe($medM[$mid]['name']??'?'),$u]);
     }
     fclose($fp); exit;
 }
@@ -73,9 +73,9 @@ if (get('export') === 'excel') {
     echo "\n=== TOP MEDICINES ===\nRank\tMedicine\tUnits Sold\n";
     if ($db instanceof MySQLDB) {
         $topM=$db->pdo()->query("SELECT m.name,SUM(si.quantity) qty FROM sales_items si JOIN medicines m ON m.id=si.medicine_id GROUP BY si.medicine_id ORDER BY qty DESC LIMIT 20")->fetchAll();
-        $rank=1; foreach($topM as $r) echo $rank++."\t".$r['name']."\t".$r['qty']."\n";
+        $rank=1; foreach($topM as $r) echo $rank++."\t".csvSafe($r['name'])."\t".$r['qty']."\n";
     } else {
-        $allItems=$db->table('sales_items');$medM=[];foreach($db->table('medicines') as $m)$medM[$m['id']]=$m;$medQty=[];foreach($allItems as $si){$mid=$si['medicine_id']??0;$medQty[$mid]=($medQty[$mid]??0)+($si['quantity']??0);}arsort($medQty);$rank=1;foreach(array_slice($medQty,0,20,true) as $mid=>$u)echo $rank++."\t".($medM[$mid]['name']??'?')."\t".$u."\n";
+        $allItems=$db->table('sales_items');$medM=[];foreach($db->table('medicines') as $m)$medM[$m['id']]=$m;$medQty=[];foreach($allItems as $si){$mid=$si['medicine_id']??0;$medQty[$mid]=($medQty[$mid]??0)+($si['quantity']??0);}arsort($medQty);$rank=1;foreach(array_slice($medQty,0,20,true) as $mid=>$u)echo $rank++."\t".csvSafe($medM[$mid]['name']??'?')."\t".$u."\n";
     }
     exit;
 }
@@ -107,9 +107,11 @@ if ($db instanceof MySQLDB) {
     $dayCount = (int)($pdo->query("SELECT COUNT(DISTINCT sale_date) FROM sales")->fetchColumn() ?: 1);
     $dailyAvg = $dayCount > 0 ? round($totalRev / $dayCount, 2) : 0;
 
-    // Monthly chart (last 12 months)
+    // Monthly chart (last 12 months, net of processed returns)
     $monthRows = $pdo->query("SELECT DATE_FORMAT(sale_date,'%Y-%m') m, SUM(grand_total) rev FROM sales WHERE sale_date >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH) GROUP BY m ORDER BY m ASC")->fetchAll();
-    $monthMap = []; foreach ($monthRows as $r) $monthMap[$r['m']] = (int)$r['rev'];
+    $retMonthRows = $pdo->query("SELECT DATE_FORMAT(created_at,'%Y-%m') m, SUM(refund_amount) ref FROM returns WHERE status='processed' AND created_at >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH) GROUP BY m")->fetchAll();
+    $retMonthMap = []; foreach ($retMonthRows as $rr) $retMonthMap[$rr['m']] = (float)$rr['ref'];
+    $monthMap = []; foreach ($monthRows as $r) $monthMap[$r['m']] = max(0, (int)round((float)$r['rev'] - ($retMonthMap[$r['m']] ?? 0)));
     $monthly = []; $mlbls = [];
     for ($i=11;$i>=0;$i--){$m=date('Y-m',strtotime("-{$i} months"));$mlbls[]=date('M',strtotime($m.'-01'));$monthly[]=$monthMap[$m]??0;}
 
@@ -129,20 +131,33 @@ if ($db instanceof MySQLDB) {
     $pmRows = $pdo->query("SELECT payment_method, COUNT(*) cnt FROM sales GROUP BY payment_method ORDER BY cnt DESC")->fetchAll();
     $payMeth = []; foreach ($pmRows as $r) $payMeth[ucfirst($r['payment_method']??'Cash')] = (int)$r['cnt'];
 
-    // Monthly summary table
+    // Monthly summary table (net of processed returns)
     $mSummary = $pdo->query("SELECT DATE_FORMAT(sale_date,'%Y-%m') m, COUNT(*) cnt, SUM(grand_total) rev, SUM(gst_amount) gst, SUM(discount_amount) disc FROM sales GROUP BY m ORDER BY m DESC LIMIT 12")->fetchAll();
+    foreach ($mSummary as &$msRow) {
+        $msRow['rev'] = max(0, (float)$msRow['rev'] - ($retMonthMap[$msRow['m']] ?? 0));
+    }
+    unset($msRow);
 
 } else {
-    // JSON fallback — PHP aggregation
+    // JSON fallback — PHP aggregation (net of processed returns)
     $allSales = $db->table('sales'); $allItems = $db->table('sales_items');
+    $procRets = $db->find('returns', fn($r) => ($r['status'] ?? '') === 'processed');
+    $retByMonth = [];
+    $totRetJson = 0.0;
+    foreach ($procRets as $pr) {
+        $rm = substr($pr['created_at'] ?? '', 0, 7);
+        $ra = (float)($pr['refund_amount'] ?? 0);
+        $retByMonth[$rm] = ($retByMonth[$rm] ?? 0) + $ra;
+        $totRetJson += $ra;
+    }
     $medMap=[]; foreach($db->table('medicines') as $m) $medMap[$m['id']]=$m;
     $custMap=[]; foreach($db->table('customers') as $c) $custMap[$c['id']]=$c;
     $mSales=array_filter($allSales,fn($s)=>strpos($s['sale_date']??'',$thisMonth)===0);
     $lmSales=array_filter($allSales,fn($s)=>strpos($s['sale_date']??'',$lastMonth)===0);
-    $mRev=(float)array_sum(array_column(array_values($mSales),'grand_total'));
-    $lmRev=(float)array_sum(array_column(array_values($lmSales),'grand_total'));
+    $mRev=max(0,(float)array_sum(array_column(array_values($mSales),'grand_total'))-($retByMonth[$thisMonth]??0));
+    $lmRev=max(0,(float)array_sum(array_column(array_values($lmSales),'grand_total'))-($retByMonth[$lastMonth]??0));
     $growth=$lmRev>0?round(($mRev-$lmRev)/$lmRev*100,1):0;
-    $totalRev=(float)array_sum(array_column($allSales,'grand_total'));
+    $totalRev=max(0,(float)array_sum(array_column($allSales,'grand_total'))-$totRetJson);
     $totalGst=(float)array_sum(array_column($allSales,'gst_amount'));
     $totalSales=count($allSales);
     $dayCount=count(array_unique(array_column($allSales,'sale_date')))?:1;
@@ -179,10 +194,12 @@ adminHeader('Analytics', 'reports');
 
 <div class="dash-grid">
   <div class="card col-2">
-    <div class="card-hdr"><div class="card-title">Monthly Revenue — Last 12 Months</div></div>
+    <div class="card-hdr"><div class="card-title">Monthly Revenue &mdash; Last 12 Months</div></div>
     <div class="card-body">
-      <div id="mChart" class="bar-chart" style="height:100px"></div>
-      <div class="bar-lbls"><?php foreach ($mlbls as $l): ?><div class="bar-lbl"><?= e($l) ?></div><?php endforeach; ?></div>
+      <div style="position:relative;height:200px">
+        <canvas id="mChartCanvas" role="img" aria-label="Monthly revenue for the last 12 months"></canvas>
+      </div>
+      <div id="mChartFallback" class="bar-chart" style="display:none;height:100px"></div>
     </div>
   </div>
 
@@ -246,4 +263,62 @@ adminHeader('Analytics', 'reports');
 </div>
 
 <?php adminFooter(); ?>
-<script>document.addEventListener('DOMContentLoaded',function(){drawBarChart('mChart', <?= json_encode($monthly) ?>, '#0a2342');});</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var labels = <?= json_encode($mlbls) ?>;
+  var values = <?= json_encode($monthly) ?>;
+  var canvas = document.getElementById('mChartCanvas');
+
+  function chartColors() {
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    return {
+      bar: isDark ? 'rgba(56, 189, 248, 0.85)' : 'rgba(11, 37, 69, 0.85)',
+      border: isDark ? '#38BDF8' : '#0B2545',
+      tick: isDark ? '#A8B8CC' : '#64748B',
+      grid: isDark ? 'rgba(148, 190, 230, 0.12)' : 'rgba(229, 231, 235, 0.8)'
+    };
+  }
+
+  if (canvas && window.Chart) {
+    var c = chartColors();
+    var mChart = new Chart(canvas.getContext('2d'), {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{
+          label: 'Monthly Revenue',
+          data: values,
+          backgroundColor: c.bar,
+          borderColor: c.border,
+          borderWidth: 1,
+          borderRadius: 6,
+          maxBarThickness: 38
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: c.tick } },
+          y: { beginAtZero: true, grid: { color: c.grid }, ticks: { color: c.tick } }
+        }
+      }
+    });
+
+    new MutationObserver(function () {
+      var nc = chartColors();
+      mChart.data.datasets[0].backgroundColor = nc.bar;
+      mChart.data.datasets[0].borderColor = nc.border;
+      mChart.options.scales.x.ticks.color = nc.tick;
+      mChart.options.scales.y.ticks.color = nc.tick;
+      mChart.options.scales.y.grid.color = nc.grid;
+      mChart.update('none');
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  } else if (typeof drawBarChart === 'function') {
+    var fb = document.getElementById('mChartFallback');
+    if (fb) { fb.style.display = 'flex'; drawBarChart('mChartFallback', values, '#0B2545'); }
+  }
+});
+</script>

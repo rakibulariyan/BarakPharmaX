@@ -10,7 +10,12 @@ class JsonDB {
         $this->dir = rtrim($dir, '/');
         if (!is_dir($this->dir)) mkdir($this->dir, 0755, true);
     }
-    private function path(string $t): string { return "{$this->dir}/{$t}.json"; }
+    private function path(string $t): string {
+        if (!preg_match('/^[a-zA-Z0-9_]+$/', $t)) {
+            throw new InvalidArgumentException("Invalid table: {$t}");
+        }
+        return "{$this->dir}/{$t}.json";
+    }
     public function table(string $t): array {
         if (isset($this->cache[$t])) return $this->cache[$t];
         $p = $this->path($t);
@@ -19,9 +24,12 @@ class JsonDB {
         return $this->cache[$t] = (is_array($d) ? $d : []);
     }
     private function save(string $t): void {
-        $tmp = $this->path($t) . '.tmp';
-        file_put_contents($tmp, json_encode(array_values($this->cache[$t]), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-        rename($tmp, $this->path($t));
+        $target = $this->path($t);
+        $tmp = $target . '.' . uniqid('tmp_', true);
+        $json = json_encode(array_values($this->cache[$t]), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+        if (file_put_contents($tmp, $json, LOCK_EX) !== false) {
+            rename($tmp, $target);
+        }
     }
     public function insert(string $t, array $row): int {
         $rows = $this->table($t); $max = 0;

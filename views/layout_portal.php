@@ -40,17 +40,24 @@ function portalHeader(string $title, string $type, string $activePage, array $na
     if ($flash) {
         $ft = htmlspecialchars($flash['type'], ENT_QUOTES);
         $fm = htmlspecialchars($flash['msg'], ENT_QUOTES);
-        $flashHtml = '<div class="alert alert-'.$ft.'"><span class="alert-body">'.$fm.'</span><button class="alert-close" onclick="this.parentElement.remove()">&#x2715;</button></div>';
+        $flashHtml = '<div class="alert alert-'.$ft.'"><span class="alert-body">'.$fm.'</span><button type="button" class="alert-close" aria-label="Close alert" onclick="this.parentElement.remove()">&#x2715;</button></div>';
     }
 
-    echo '<!DOCTYPE html><html lang="en"><head>' . "\n";
+    echo '<!DOCTYPE html><html lang="en" data-theme="light"><head>' . "\n";
     echo '<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">' . "\n";
     echo attrMeta() . "\n";
     echo '<title>' . $titleE . ' &mdash; ' . htmlspecialchars($c['badge'], ENT_QUOTES) . '</title>' . "\n";
+    echo '<script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);document.documentElement.setAttribute("data-bs-theme",d);}catch(e){}})();</script>' . "\n";
     echo '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' . "\n";
     echo '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">' . "\n";
+    echo '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" crossorigin="anonymous">' . "\n";
+    echo '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous">' . "\n";
     echo '<link rel="stylesheet" href="' . assetUrl('assets/css/app.css') . '">' . "\n";
-    echo '</head><body><div class="app-layout"><div class="mob-overlay" id="mobOverlay"></div>' . "\n";
+    echo '<link rel="stylesheet" href="' . assetUrl('assets/css/erp-theme.css') . '">' . "\n";
+    echo '</head><body>' . "\n";
+    echo '<a href="#mainContent" class="skip-link">Skip to main content</a>' . "\n";
+    echo '<div id="erpLiveRegion" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>' . "\n";
+    echo '<div class="app-layout"><div class="mob-overlay" id="mobOverlay"></div>' . "\n";
 
     echo '<nav class="sidebar" id="sidebar" style="--sb-bg:' . $c['bg'] . '">' . "\n";
     echo '<div class="sb-head"><div class="sb-icon" style="background:' . $c['ico'] . '"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></div>';
@@ -69,18 +76,21 @@ function portalHeader(string $title, string $type, string $activePage, array $na
     echo '</nav>' . "\n";
 
     echo '<div class="main-content"><header class="topbar">';
-    echo '<div class="topbar-left"><button class="menu-btn" id="menuBtn"><span></span><span></span><span></span></button>';
+    echo '<div class="topbar-left"><button type="button" class="menu-btn" id="menuBtn" aria-label="Open navigation"><span></span><span></span><span></span></button>';
     echo '<span class="topbar-title">' . $titleE . '</span>';
     echo '<span class="portal-badge portal-' . $type . '">' . htmlspecialchars($c['badge'], ENT_QUOTES) . '</span>';
     echo '</div><div class="topbar-right">';
+    echo '<select id="erpThemeSelect" class="erp-theme-select no-print" aria-label="Select color theme" onchange="setErpTheme(this.value)"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Auto</option></select>';
     echo '<div class="user-chip"><div class="u-avatar" style="background:' . $c['ico'] . '">' . $initial . '</div><span class="u-name">' . $nameE . '</span></div>';
-    echo '</div></header><div class="page-wrap">' . "\n";
+    echo '</div></header><main class="page-wrap" id="mainContent" tabindex="-1">' . "\n";
     echo $flashHtml;
 }
 
 function portalFooter(): void {
-    echo '</div></div></div>';
+    echo '</main></div></div>';
+    echo '<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>';
     echo '<script src="' . assetUrl('assets/js/app.js') . '"></script>';
+    echo '<script src="' . assetUrl('assets/js/erp-theme.js') . '"></script>';
     echo attrComment();
     echo '</body></html>' . "\n";
 }

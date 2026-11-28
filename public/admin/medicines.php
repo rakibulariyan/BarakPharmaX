@@ -101,6 +101,9 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='delete') {
     $mid=postInt('id');
     if($mid){
         if($db->count('batches',fn($b)=>($b['medicine_id']??0)===$mid)){setFlash('danger','Cannot delete — has batches.');}
+        elseif($db->count('sales_items',fn($si)=>($si['medicine_id']??0)===$mid)){setFlash('danger','Cannot delete — referenced in sales.');}
+        elseif($db->count('po_items',fn($pi)=>($pi['medicine_id']??0)===$mid)){setFlash('danger','Cannot delete — referenced in purchase orders.');}
+        elseif($db->count('stock_adjustments',fn($sa)=>($sa['medicine_id']??0)===$mid)){setFlash('danger','Cannot delete — has stock adjustment history.');}
         else{$db->delete('medicines',fn($m)=>$m['id']===$mid);setFlash('success','Deleted.');}
     }
     header('Location: index.php?p=medicines');exit;
@@ -196,14 +199,14 @@ if (get('action') === 'export_csv') {
     fputcsv($fp, ['name','generic','company','category','hsn','gst','rack','description']);
     foreach($allMeds as $m) {
         fputcsv($fp, [
-            $m['name'] ?? '',
-            $m['generic_name'] ?? '',
-            $m['company'] ?? '',
-            $m['category'] ?? '',
-            $m['hsn_code'] ?? '',
+            csvSafe($m['name'] ?? ''),
+            csvSafe($m['generic_name'] ?? ''),
+            csvSafe($m['company'] ?? ''),
+            csvSafe($m['category'] ?? ''),
+            csvSafe($m['hsn_code'] ?? ''),
             $m['gst_percent'] ?? 12,
-            $m['rack_location'] ?? '',
-            $m['description'] ?? '',
+            csvSafe($m['rack_location'] ?? ''),
+            csvSafe($m['description'] ?? ''),
         ]);
     }
     fclose($fp);
@@ -370,8 +373,14 @@ $cats=array_column($db->table('categories'),'name'); sort($cats);
     <div class="table-wrap"><table class="tbl" id="lsearchTbl">
       <thead><tr><th>Name</th><th>Generic</th><th>Company</th><th>Form</th><th>GST%</th><th>Rack</th><th>Stock</th><th></th></tr></thead>
       <tbody>
-      <?php foreach($pag['items'] as $m):
-        $stock=(int)$db->sum('batches','quantity',fn($b)=>($b['medicine_id']??0)===$m['id']);
+      <?php
+      $medStockMap = [];
+      foreach ($db->table('batches') as $bx) {
+          $bmid = (int)($bx['medicine_id'] ?? 0);
+          $medStockMap[$bmid] = ($medStockMap[$bmid] ?? 0) + (int)($bx['quantity'] ?? 0);
+      }
+      foreach($pag['items'] as $m):
+        $stock = $medStockMap[(int)$m['id']] ?? 0;
       ?>
       <tr>
         <td><div class="fw-600"><?=e($m['name'])?></div><?php if(!empty($m['description'])):?><div class="text-xs text-muted truncate" style="max-width:180px"><?=e($m['description'])?></div><?php endif;?></td>
@@ -396,7 +405,7 @@ $cats=array_column($db->table('categories'),'name'); sort($cats);
 
 <!-- Add/Edit Modal -->
 <div class="modal-overlay <?=($edit||!empty($errors))?'open':''?>" id="mModal">
-  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Medicine</span><button class="modal-x" onclick="closeModal('mModal')">&#x2715;</button></div>
+  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Medicine</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('mModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?><input type="hidden" name="action" value="<?=$edit?'edit':'add'?>">
       <?php if($edit):?><input type="hidden" name="id" value="<?=$edit['id']?>"><?php endif;?>

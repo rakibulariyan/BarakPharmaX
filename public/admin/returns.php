@@ -153,7 +153,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $batch = method_exists($db, 'lockForUpdate')
                             ? $db->lockForUpdate('batches', $bid)
                             : $db->findOne('batches', fn($b) => (int)$b['id'] === $bid);
-                        if ($batch) {
+                        if ($batch && ($batch['expiry_date'] ?? '') >= date('Y-m-d')) {
                             $medId_r  = (int)($ri['medicine_id'] ?? 0);
                             $retQty   = (int)($ri['quantity'] ?? 0);
                             $totalBefore_r = (int)array_sum(array_column(
@@ -312,7 +312,7 @@ adminHeader('Returns', 'returns');
   <div class="modal modal-lg">
     <div class="modal-hdr">
       <span class="modal-title"><?=$preFill?'Process Customer Return Request':'Process Return'?></span>
-      <button class="modal-x" onclick="closeModal('retModal')">&#x2715;</button>
+      <button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('retModal')">&#x2715;</button>
     </div>
     <form method="POST" id="retForm"><div class="modal-body">
       <?=csrfField()?>

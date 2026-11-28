@@ -145,6 +145,9 @@ CREATE TABLE IF NOT EXISTS `sales` (
   `discount_amount` DECIMAL(12,2),
   `discount_id` INT,
   `grand_total` DECIMAL(12,2),
+  `paid_amount` DECIMAL(12,2) DEFAULT 0,
+  `due_amount` DECIMAL(12,2) DEFAULT 0,
+  `payment_status` VARCHAR(20) DEFAULT 'paid',
   `payment_method` VARCHAR(50),
   `upi_ref` VARCHAR(100),
   `cheque_no` VARCHAR(100),
@@ -161,6 +164,8 @@ CREATE TABLE IF NOT EXISTS `sales_items` (
   `medicine_id` INT,
   `batch_id` INT,
   `quantity` INT,
+  `purchase_price` DECIMAL(10,2) DEFAULT 0,
+  `gst_percent` DECIMAL(5,2) DEFAULT 18,
   `mrp` DECIMAL(10,2),
   `price` DECIMAL(12,2)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -358,6 +363,19 @@ CREATE TABLE IF NOT EXISTS `password_resets` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE INDEX IF NOT EXISTS idx_token ON password_resets(token);
 CREATE INDEX IF NOT EXISTS idx_portal_user ON password_resets(portal, user_id);
+
+-- ── Activity Logs ───────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS `activity_logs` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT DEFAULT 0,
+  `role` VARCHAR(30),
+  `action` VARCHAR(80) NOT NULL,
+  `status` VARCHAR(30) NOT NULL,
+  `details` TEXT,
+  `ip` VARCHAR(45),
+  `created_at` DATETIME
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE INDEX IF NOT EXISTS idx_action_created ON activity_logs(action, created_at);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

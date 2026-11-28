@@ -120,10 +120,8 @@ function verifyCsrf(): void   {
 
 /* ── Brute force ── */
 function clientIp(): string {
-    foreach (['HTTP_CLIENT_IP','HTTP_X_FORWARDED_FOR','REMOTE_ADDR'] as $k) {
-        $v = $_SERVER[$k] ?? '';
-        if ($v && filter_var(explode(',', $v)[0], FILTER_VALIDATE_IP)) return trim(explode(',', $v)[0]);
-    }
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    if ($ip && filter_var($ip, FILTER_VALIDATE_IP)) return $ip;
     return '0.0.0.0';
 }
 function isLockedOut(string $context): bool {
@@ -145,31 +143,29 @@ function clearAttempts(string $context): void {
 
 /* ── Sessions ── */
 function startSession(): void {
-    // Only configure session if it has not started yet AND headers not sent
     if (session_status() === PHP_SESSION_NONE) {
-        // Only modify session path/params before headers are sent
-        if (!headers_sent()) {
-            $isHttps = !empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off';
-            $sp = session_save_path();
-            if (empty($sp) || !is_writable($sp)) {
-                $t = sys_get_temp_dir();
-                if (is_writable($t)) session_save_path($t);
-            }
-            session_set_cookie_params([
-                'lifetime' => 0,
-                'path'     => '/',
-                'secure'   => $isHttps,
-                'httponly'  => true,
-                'samesite' => 'Lax',
-            ]);
+        if (headers_sent()) return;
+        $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+                || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+        $sp = session_save_path();
+        if (empty($sp) || !is_writable($sp)) {
+            $t = sys_get_temp_dir();
+            if (is_writable($t)) session_save_path($t);
         }
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path'     => '/',
+            'secure'   => $isHttps,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
         session_start();
     }
-    // Session timeout check
     if (!empty($_SESSION['_last']) && (time() - $_SESSION['_last']) > SESSION_TTL) {
         $_SESSION = [];
         session_destroy();
         startSession();
+        if (session_status() === PHP_SESSION_ACTIVE) session_regenerate_id(true);
         return;
     }
     $_SESSION['_last'] = time();
@@ -205,6 +201,34 @@ function isStaff(): bool  { return ($_SESSION['admin_role'] ?? '') === 'staff'; 
 
 /* ── Secure token ── */
 function secureToken(): string { return bin2hex(random_bytes(32)); }
+
+/* ── Security Activity Logger ── */
+function logSecurityEvent(string $action, string $status, string $details = ''): void {
+    global $db;
+    if (!isset($db)) return;
+    try {
+        $db->insert('activity_logs', [
+            'user_id'    => (int)($_SESSION['admin_id'] ?? ($_SESSION['supplier_id'] ?? ($_SESSION['cust_id'] ?? 0))),
+            'role'       => (string)($_SESSION['admin_role'] ?? (!empty($_SESSION['supplier_id']) ? 'supplier' : (!empty($_SESSION['cust_id']) ? 'customer' : 'guest'))),
+            'action'     => substr($action, 0, 80),
+            'status'     => substr($status, 0, 30),
+            'details'    => substr($details, 0, 1000),
+            'ip'         => (string)($_SERVER['REMOTE_ADDR'] ?? clientIp()),
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+    } catch (Throwable $e) {
+        error_log('BarakMediQ activity_logs error: ' . $e->getMessage());
+    }
+}
+
+/* ── CSV / Spreadsheet formula-injection neutralization ── */
+function csvSafe($v): string {
+    $s = (string)($v ?? '');
+    if ($s !== '' && preg_match('/^[=+\-@\t\r]/', $s)) {
+        return "'" . $s;
+    }
+    return $s;
+}
 
 /* ── Mail template ── */
 function mailTemplate(string $title, string $body): string {
@@ -274,13 +298,16 @@ function baseUrl(): string {
 }
 function assetUrl(string $path): string { return baseUrl() . '/' . ltrim($path, '/'); }
 function url(string $p, array $q = []): string {
-    $base = baseUrl() . '/index.php?p=' . $p;
+    $base = baseUrl() . '/index.php?p=' . urlencode($p);
     foreach ($q as $k => $v) $base .= '&' . urlencode((string)$k) . '=' . urlencode((string)$v);
     return $base;
 }
 function siteUrl(string $p = '', array $q = []): string {
-    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+    $scheme = $isHttps ? 'https' : 'http';
+    $host   = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
+    if (!preg_match('/^[a-zA-Z0-9.\-:]+$/', $host)) $host = 'localhost';
     $path   = $p !== '' ? url($p, $q) : (baseUrl() ?: '/');
     return $scheme . '://' . $host . $path;
 }

@@ -100,9 +100,16 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='receive_po'){
                     ]);
                     $db->insert('stock_adjustments',['batch_id'=>$batId,'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBefore,'new_qty'=>$totalAfterNew,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
                 }
-                $db->update('po_items', fn($i) => (int)$i['id'] === $iid, ['received_qty'=>$qty,'updated_at'=>date('Y-m-d H:i:s')]);
+                $prevRec = (int)($poi['received_qty'] ?? 0);
+                $db->update('po_items', fn($i) => (int)$i['id'] === $iid, ['received_qty'=>$prevRec + $qty,'updated_at'=>date('Y-m-d H:i:s')]);
             }
-            $db->update('purchase_orders',fn($p)=>(int)$p['id']===(int)$pid,['status'=>'received','received_at'=>date('Y-m-d H:i:s'),'updated_at'=>date('Y-m-d H:i:s')]);
+            $updatedPoItems = $db->find('po_items', fn($i) => (int)($i['po_id'] ?? 0) === (int)$pid);
+            $allReceived = true;
+            foreach ($updatedPoItems as $upi) {
+                if ((int)($upi['received_qty'] ?? 0) < (int)($upi['quantity'] ?? 0)) { $allReceived = false; break; }
+            }
+            $newPoStatus = $allReceived ? 'received' : 'partial';
+            $db->update('purchase_orders',fn($p)=>(int)$p['id']===(int)$pid,['status'=>$newPoStatus,'received_at'=>($allReceived ? date('Y-m-d H:i:s') : null),'updated_at'=>date('Y-m-d H:i:s')]);
         };
         try {
             if (method_exists($db, 'transaction')) $db->transaction($doReceive);
@@ -256,13 +263,13 @@ adminHeader('Purchase Orders','purchase');
       <td class="text-sm"><?=dateF($po['po_date']??'')?></td>
       <td class="text-sm text-muted" style="max-width:180px"><?=e($meds?:'—')?></td>
       <td class="tr fw-600"><?=money($po['total']??0)?></td>
-      <td><?=match($st){'confirmed'=>'<span class="chip chip-blue">Confirmed</span>','shipped'=>'<span class="chip chip-purple">Shipped</span>','received'=>'<span class="chip chip-green">Received</span>','price_updated'=>'<span class="chip chip-orange">Price Updated</span>','cancelled'=>'<span class="chip chip-red">Cancelled</span>',default=>'<span class="chip chip-orange">Pending</span>'}?></td>
+      <td><?=match($st){'confirmed'=>'<span class="chip chip-blue">Confirmed</span>','shipped'=>'<span class="chip chip-purple">Shipped</span>','partial'=>'<span class="chip chip-blue">Partial</span>','received'=>'<span class="chip chip-green">Received</span>','price_updated'=>'<span class="chip chip-orange">Price Updated</span>','cancelled'=>'<span class="chip chip-red">Cancelled</span>',default=>'<span class="chip chip-orange">Pending</span>'}?></td>
       <td><div class="flex gap-1 flex-wrap">
         <a href="index.php?p=view_po&id=<?=$po['id']?>" class="btn btn-ghost btn-sm">View</a>
         <?php if($st==='price_updated'):?>
         <form method="POST" style="display:inline"><?=csrfField()?><input type="hidden" name="action" value="confirm_po"><input type="hidden" name="po_id" value="<?=$po['id']?>"><button type="submit" class="btn btn-primary btn-sm" title="Supplier updated prices — review and confirm">Confirm</button></form>
         <?php endif;?>
-        <?php if(in_array($st,['pending','confirmed'])):?>
+        <?php if(in_array($st,['pending','confirmed','shipped','partial'])):?>
         <button type="button" class="btn btn-success btn-sm" onclick="openReceiveModal(<?=$po['id']?>)">Receive</button>
         <?php endif;?>
         <?php if(in_array($st,['pending','confirmed','price_updated'])):?>
@@ -282,7 +289,7 @@ adminHeader('Purchase Orders','purchase');
 
 <!-- New PO Modal -->
 <div class="modal-overlay <?=!empty($errors)?'open':''?>" id="poModal">
-  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title">New Purchase Order</span><button class="modal-x" onclick="closeModal('poModal')">&#x2715;</button></div>
+  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title">New Purchase Order</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('poModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?>
       <input type="hidden" name="action" value="create_po">
@@ -311,7 +318,7 @@ adminHeader('Purchase Orders','purchase');
 
 <!-- Receive PO Modal -->
 <div class="modal-overlay <?=$receivePO?'open':''?>" id="receiveModal">
-  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title">Receive PO — Add to Stock</span><button class="modal-x" onclick="closeModal('receiveModal')">&#x2715;</button></div>
+  <div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title">Receive PO — Add to Stock</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('receiveModal')">&#x2715;</button></div>
   <form method="POST"><div class="modal-body">
     <?=csrfField()?>
     <input type="hidden" name="action" value="receive_po">

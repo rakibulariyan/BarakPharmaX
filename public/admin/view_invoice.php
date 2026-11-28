@@ -23,7 +23,7 @@ $currency = currencySymbol(); // charset-safe
 $totalTaxable = 0; $totalGst = 0;
 foreach ($items as &$si) {
     $med    = $medMap[$si['medicine_id']??0] ?? null;
-    $gstPct = (float)($med['gst_percent'] ?? 18);
+    $gstPct = (float)(!empty($si['gst_percent']) ? $si['gst_percent'] : ($med['gst_percent'] ?? 18));
     $base   = round((float)($si['price']??0) / (1 + $gstPct/100), 2);
     $gst    = round((float)($si['price']??0) - $base, 2);
     $si['_gst_pct']  = $gstPct;
@@ -110,7 +110,14 @@ adminHeader('Invoice ' . invNo($sid), 'sales_hist');
         <p class="text-sm text-muted">Cheque: <?=e($sale['cheque_no'])?> &mdash; <?=e($sale['cheque_bank']??'')?></p>
         <p class="text-sm text-muted">Date: <?=dateF($sale['cheque_date']??'')?></p>
         <?php endif;?>
-        <p class="text-sm text-muted" style="margin-top:4px">Status: <span style="color:var(--green);font-weight:700">PAID</span></p>
+        <?php
+          $pSt = strtoupper($sale['payment_status'] ?? 'paid');
+          $pCol = $pSt === 'PAID' ? 'var(--green)' : ($pSt === 'PARTIAL' ? 'var(--orange)' : 'var(--red)');
+        ?>
+        <p class="text-sm text-muted" style="margin-top:4px">Status: <span style="color:<?=$pCol?>;font-weight:700"><?=e($pSt)?></span></p>
+        <?php if(($sale['due_amount']??0)>0):?>
+        <p class="text-sm text-muted">Paid: <?=money($sale['paid_amount']??0)?> | Due: <strong style="color:var(--red)"><?=money($sale['due_amount']??0)?></strong></p>
+        <?php endif;?>
       </div>
     </div>
 

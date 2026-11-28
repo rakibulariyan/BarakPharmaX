@@ -44,7 +44,7 @@ adminHeader('Discounts','discounts');
   <?php endif;?>
 </div></div>
 <div class="modal-overlay <?=($edit||!empty($errors))?'open':''?>" id="dModal">
-  <div class="modal"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Discount</span><button class="modal-x" onclick="closeModal('dModal')">x</button></div>
+  <div class="modal"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Discount</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('dModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?><input type="hidden" name="action" value="<?=$edit?'edit':'add'?>">
       <?php if($edit):?><input type="hidden" name="id" value="<?=$edit['id']?>"><?php endif;?>

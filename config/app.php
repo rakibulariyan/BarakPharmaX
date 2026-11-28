@@ -19,6 +19,9 @@ if (!defined('PER_PAGE'))      define('PER_PAGE',      25);
 if (!defined('MAX_ATTEMPTS'))  define('MAX_ATTEMPTS',  5);
 if (!defined('LOCKOUT_MIN'))   define('LOCKOUT_MIN',   15);
 if (!defined('SESSION_TTL'))   define('SESSION_TTL',   7200);
+if (!defined('ALLOW_DB_RESTORE')) define('ALLOW_DB_RESTORE', false);
+if (!defined('ALLOW_WEB_UPDATE')) define('ALLOW_WEB_UPDATE', false);
+if (!defined('UPDATE_SIGNING_PUBKEY_PATH')) define('UPDATE_SIGNING_PUBKEY_PATH', '');
 
 if (!defined('DOSAGE_FORMS')) define('DOSAGE_FORMS', [
     'Tablet','Capsule','Syrup','Suspension','Injection','Infusion',
@@ -108,6 +111,7 @@ if (file_exists($dbCfgFile)) {
             // This can happen after: deleting DB, wrong credentials, server down,
             // host changed. Show a clear actionable error — NOT a broken redirect.
             $msg = $ex->getMessage();
+            error_log('BarakMediQ DB error: ' . $msg);
             $isNotFound = stripos($msg, 'Unknown database') !== false
                        || stripos($msg, 'Access denied')    !== false
                        || stripos($msg, 'Connection refused')!== false
@@ -115,16 +119,15 @@ if (file_exists($dbCfgFile)) {
             if ($isNotFound) {
                 _drxFatalError(
                     'Database Not Found / Connection Failed',
-                    'Could not connect to MySQL database <strong>' . htmlspecialchars($dbCfg['name'] ?? '') . '</strong>.<br>'
-                    . 'Error: <code>' . htmlspecialchars($msg) . '</code>',
+                    'Could not connect to the configured MySQL database. Check server error logs for details.',
                     'Possible causes:<br>'
                     . '&bull; Database was deleted — recreate it in cPanel/phpMyAdmin with the same name.<br>'
                     . '&bull; Wrong credentials — check <code>data/db_config.json</code>.<br>'
                     . '&bull; After recreating the database, <a href="index.php?p=setup" style="color:#1d4ed8">run the setup wizard</a> to restore your tables,'
-                    . ' or <strong>restore from your SQL backup</strong> via Settings &rarr; Backup &amp; Restore.'
+                    . ' or <strong>restore from your SQL backup</strong> via phpMyAdmin / mysql CLI.'
                 );
             }
-            _drxFatalError('MySQL Error', htmlspecialchars($msg),
+            _drxFatalError('Database Connection Error', 'Unable to connect to the database. Check server logs.',
                 'Check <code>data/db_config.json</code> or <a href="index.php?p=setup">run setup wizard</a>.');
         }
     } else {

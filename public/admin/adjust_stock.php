@@ -35,7 +35,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
 }
 $batches=$db->table('batches'); usort($batches,fn($a,$b)=>strcasecmp($medMap[$a['medicine_id']??0]['name']??'',$medMap[$b['medicine_id']??0]['name']??''));
-$adj=$db->table('stock_adjustments'); usort($adj,fn($a,$b)=>($b['id']??0)<=>($a['id']??0)); $adj=array_slice($adj,0,50);
+$adjAll=$db->table('stock_adjustments'); usort($adjAll,fn($a,$b)=>($b['id']??0)<=>($a['id']??0));
+$adjPag=paginate($adjAll,max(1,getInt('page',1)),PER_PAGE);
+$adj=$adjPag['items'];
 adminHeader('Stock Adjustment','adjust');
 ?>
 <div class="page-hdr"><div><div class="page-title">Stock Adjustment</div></div><a href="index.php?p=batches" class="btn btn-ghost">Back to Batches</a></div>
@@ -78,6 +80,7 @@ adminHeader('Stock Adjustment','adjust');
       <?php endforeach;?>
       </tbody>
     </table></div>
+    <?=pagerHtml($adjPag,'index.php?p=adjust')?>
     <?php endif;?>
   </div></div>
 </div>

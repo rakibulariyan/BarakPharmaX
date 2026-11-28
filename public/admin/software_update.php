@@ -22,6 +22,64 @@ function listPhpFiles(string $dir, string $base=''): array {
     sort($files); return $files;
 }
 
+// ── Security Gate: Web ZIP updates require explicit enablement + server-side trusted public key ──
+function isWebUpdateEnabled(): bool {
+    return defined('ALLOW_WEB_UPDATE') && ALLOW_WEB_UPDATE === true
+        && defined('UPDATE_SIGNING_PUBKEY_PATH') && UPDATE_SIGNING_PUBKEY_PATH !== ''
+        && is_file(UPDATE_SIGNING_PUBKEY_PATH);
+}
+
+// ── Verify cryptographic signature (OpenSSL) & SHA-256 manifest ──
+function verifySignedUpdatePackage(string $extractRoot, string $pubKeyPath): array {
+    if (!function_exists('openssl_verify')) {
+        return ['ok' => false, 'msg' => 'OpenSSL extension is required for signed update verification.'];
+    }
+    $pubPem = @file_get_contents($pubKeyPath);
+    $pubKey = $pubPem ? @openssl_pkey_get_public($pubPem) : false;
+    if (!$pubKey) {
+        return ['ok' => false, 'msg' => 'Server update signing public key is invalid or unreadable.'];
+    }
+    $manifestPath = $extractRoot . '/manifest.json';
+    $sigPath      = $extractRoot . '/manifest.sig';
+    if (!is_file($manifestPath) || !is_file($sigPath)) {
+        return ['ok' => false, 'msg' => 'Unsigned update package rejected (missing manifest.json or manifest.sig).'];
+    }
+    $manifestRaw = file_get_contents($manifestPath);
+    $sigRaw      = base64_decode(trim((string)file_get_contents($sigPath)), true);
+    if ($sigRaw === false || openssl_verify($manifestRaw, $sigRaw, $pubKey, OPENSSL_ALGO_SHA256) !== 1) {
+        return ['ok' => false, 'msg' => 'Cryptographic signature verification failed. Package may be tampered or untrusted.'];
+    }
+    $manifest = json_decode($manifestRaw, true);
+    if (!is_array($manifest) || empty($manifest['files']) || !is_array($manifest['files'])) {
+        return ['ok' => false, 'msg' => 'Invalid update manifest format.'];
+    }
+    $approvedDirs  = ['assets/', 'config/', 'helpers/', 'public/', 'views/'];
+    $approvedFiles = ['index.php', '.htaccess'];
+    $actualFiles   = listPhpFiles($extractRoot);
+    foreach ($actualFiles as $rel) {
+        if ($rel === 'manifest.json' || $rel === 'manifest.sig') continue;
+        $allowed = in_array($rel, $approvedFiles, true);
+        if (!$allowed) {
+            foreach ($approvedDirs as $d) {
+                if (str_starts_with($rel, $d)) { $allowed = true; break; }
+            }
+        }
+        if (!$allowed) {
+            return ['ok' => false, 'msg' => 'Update contains file outside approved directories: ' . $rel];
+        }
+        if (!isset($manifest['files'][$rel])) {
+            return ['ok' => false, 'msg' => 'Update contains unlisted file not in signed manifest: ' . $rel];
+        }
+    }
+    foreach ($manifest['files'] as $rel => $expectedSha) {
+        $fp = $extractRoot . '/' . $rel;
+        if (!is_file($fp) || !hash_equals(strtolower((string)$expectedSha), hash_file('sha256', $fp))) {
+            return ['ok' => false, 'msg' => 'SHA-256 hash mismatch or missing file: ' . $rel];
+        }
+    }
+    return ['ok' => true, 'manifest' => $manifest];
+}
+
 // ── Helper: extract ZIP to temp dir ──
 function extractUpdateZip(string $zipPath): array {
     if (!class_exists('ZipArchive')) return ['ok'=>false,'msg'=>'ZipArchive PHP extension not available.'];
@@ -92,7 +150,10 @@ function readSchemaFromMySQLDB(string $path): array {
 // ── Process uploaded update ──
 if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='upload_update') {
     verifyCsrf();
-    if(!isset($_FILES['update_zip']) || $_FILES['update_zip']['error'] !== UPLOAD_ERR_OK) {
+    if (!isWebUpdateEnabled()) {
+        logSecurityEvent('software_update', 'blocked', 'Web ZIP upload attempted while disabled or unsigned');
+        $errors[] = 'Automatic web ZIP updates are disabled because no trusted signing infrastructure is configured. Deploy updates via Git or SFTP.';
+    } elseif(!isset($_FILES['update_zip']) || $_FILES['update_zip']['error'] !== UPLOAD_ERR_OK) {
         $errors[] = 'No file uploaded or upload error: '.($_FILES['update_zip']['error']??'unknown');
     } else {
         $file = $_FILES['update_zip'];
@@ -110,8 +171,16 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='upload_update') {
                 // Extract and analyse
                 $extract = extractUpdateZip($tmpZip);
                 if(!$extract['ok']) {
+                    logSecurityEvent('software_update', 'rejected', $extract['msg']);
+                    @unlink($tmpZip);
                     $errors[] = $extract['msg'];
                 } else {
+                    $sigCheck = verifySignedUpdatePackage($extract['root'], UPDATE_SIGNING_PUBKEY_PATH);
+                    if (!$sigCheck['ok']) {
+                        logSecurityEvent('software_update', 'rejected', $sigCheck['msg']);
+                        @unlink($tmpZip);
+                        $errors[] = $sigCheck['msg'];
+                    } else {
                     $newRoot    = $extract['root'];
                     $newVersion = readVersionFromConfig($newRoot.'/config/app.php');
                     $curVersion = APP_VERSION;
@@ -167,6 +236,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='upload_update') {
                         'schemaChanges'=> $schemaChanges,
                         'fileCount'    => count($newFiles),
                     ];
+                    }
                 }
             }
         }
@@ -176,6 +246,10 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='upload_update') {
 // ── Apply update ──
 if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='apply_update') {
     verifyCsrf();
+    if (!isWebUpdateEnabled()) {
+        logSecurityEvent('software_update', 'blocked', 'Web ZIP apply attempted while disabled');
+        $errors[] = 'Automatic web ZIP updates are disabled by security policy.';
+    } else {
     $newRoot = $_SESSION['_upd_root'] ?? '';
     $newVer  = $_SESSION['_upd_newver'] ?? '';
 
@@ -209,6 +283,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='apply_update') {
 
         // Bust settings cache
         $GLOBALS['_settings_cache'] = null;
+        logSecurityEvent('software_update', empty($failed) ? 'success' : 'failed', 'Applied ' . $applied . ' files; failed: ' . count($failed));
 
         // Clean up temp
         $tmpZip = $_SESSION['_upd_zip'] ?? '';
@@ -228,6 +303,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='apply_update') {
             setFlash('success',"BarakMediQ updated to v{$newVer} successfully! {$applied} files updated. {$skipped} protected files skipped. Please clear your browser cache.");
             header('Location: index.php?p=settings'); exit;
         }
+    }
     }
 }
 
@@ -388,17 +464,28 @@ adminHeader('Software Update','settings');
 <div class="card">
   <div class="card-hdr"><div class="card-title">Upload Update Package</div></div>
   <div class="card-body">
+    <?php if(!isWebUpdateEnabled()): ?>
+    <div class="alert alert-warning" style="margin-bottom:14px"><span class="alert-body">
+      <strong>Web ZIP Updates Disabled (Security Policy):</strong> Automatic browser-based ZIP updates are disabled because no trusted cryptographic signing public key is configured (<code>ALLOW_WEB_UPDATE = false</code>).
+    </span></div>
+    <div style="background:var(--g1);border-radius:10px;padding:14px;font-size:.83rem;color:var(--g6);line-height:1.7">
+      <strong style="color:var(--navy)">Recommended Deployment Procedure:</strong><br>
+      1. Back up the database (<code>Settings &rarr; Download Full Backup (.sql)</code>) and current application files.<br>
+      2. Deploy verified releases via <strong>Git</strong> (<code>git pull</code>) or <strong>SFTP/SSH</strong> with read-only permissions on production code.<br>
+      3. Run database migrations automatically on next boot and verify application logs.
+    </div>
+    <?php else: ?>
     <div class="alert alert-info" style="margin-bottom:16px"><span class="alert-body">
       <strong>Current version:</strong> <?=APP_NAME?> v<?=APP_VERSION?><br>
-      Download the latest release from <a href="https://github.com/Vptsh/BarakMediQ/releases" target="_blank" rel="noopener" style="font-weight:700">github.com/Vptsh/BarakMediQ/releases</a>
+      Signed packages are verified against the server's trusted public key before extraction.
     </span></div>
     <form method="POST" enctype="multipart/form-data" id="uploadForm">
       <?=csrfField()?>
       <input type="hidden" name="action" value="upload_update">
       <div class="form-group">
-        <label class="form-label">BarakMediQ Release ZIP <span class="req">*</span></label>
+        <label class="form-label">BarakMediQ Signed Release ZIP <span class="req">*</span></label>
         <input class="form-control" type="file" name="update_zip" accept=".zip" required id="zipInput">
-        <div class="form-hint">Upload the .zip file downloaded from GitHub releases. Max 20 MB.</div>
+        <div class="form-hint">Upload a cryptographically signed .zip release. Max 20 MB.</div>
       </div>
       <div id="fileInfo" style="display:none;background:var(--g1);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:.83rem"></div>
       <button type="submit" class="btn btn-primary" id="analyseBtn">
@@ -406,6 +493,7 @@ adminHeader('Software Update','settings');
         Analyse Update Package
       </button>
     </form>
+    <?php endif; ?>
   </div>
 </div>
 <?php endif; ?>

@@ -157,6 +157,8 @@ if(isset($cfg['currency'])){
 
 // ── MySQL Backup ────────────────────────────────────────────────
 if(get('action')==='backup_mysql'){
+    requireAdmin();
+    logSecurityEvent('db_backup', 'success', 'MySQL SQL backup exported');
     $dbCfgFile = DATA_DIR.'/db_config.json';
     if(!file_exists($dbCfgFile)||($cfg['storage']??'json')!=='mysql'){
         setFlash('danger','Backup is only available for MySQL storage.');
@@ -265,229 +267,18 @@ if(get('action')==='backup_mysql'){
     }
 }
 
-// ── MySQL Restore ────────────────────────────────────────────────
+// ── MySQL Restore (Disabled by Security Policy) ─────────────────
 if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='restore_mysql'){
+    requireAdmin();
     verifyCsrf();
-    $dbCfgFile = DATA_DIR.'/db_config.json';
-    if(!file_exists($dbCfgFile)||($cfg['storage']??'json')!=='mysql'){
-        setFlash('danger','Restore is only available for MySQL storage.');
+    if (!defined('ALLOW_DB_RESTORE') || !ALLOW_DB_RESTORE) {
+        logSecurityEvent('db_restore', 'blocked', 'Web SQL restore attempted while disabled by security policy');
+        setFlash('danger', 'Web-based SQL restore is disabled for security. Please restore backups using phpMyAdmin or mysql CLI.');
         header('Location: index.php?p=settings'); exit;
     }
-    if(!isset($_FILES['sql_file'])||$_FILES['sql_file']['error']!==UPLOAD_ERR_OK){
-        $uploadErr = $_FILES['sql_file']['error']??'no file';
-        setFlash('danger','Upload failed (error '.$uploadErr.'). Check PHP upload_max_filesize and post_max_size.');
-        header('Location: index.php?p=settings'); exit;
-    }
-    $ext = strtolower(pathinfo($_FILES['sql_file']['name'], PATHINFO_EXTENSION));
-    if($ext !== 'sql'){
-        setFlash('danger','Only .sql files are accepted.');
-        header('Location: index.php?p=settings'); exit;
-    }
-    if(($_FILES['sql_file']['size'] ?? 0) > 20 * 1024 * 1024){
-        setFlash('danger','SQL file exceeds 20 MB limit.');
-        header('Location: index.php?p=settings'); exit;
-    }
-    $sqlContent = file_get_contents($_FILES['sql_file']['tmp_name']);
-    if(!$sqlContent || strlen($sqlContent) < 50){
-        setFlash('danger','SQL file is empty or too small to be a valid backup.');
-        header('Location: index.php?p=settings'); exit;
-    }
-    // Accept BarakMediQ backups OR any valid SQL file (e.g. phpMyAdmin exports)
-    $looksLikeSql = (
-        stripos($sqlContent, 'CREATE TABLE') !== false ||
-        stripos($sqlContent, 'INSERT INTO')  !== false ||
-        stripos($sqlContent, 'DROP TABLE')   !== false
-    );
-    if(!$looksLikeSql){
-        setFlash('danger','This does not appear to be a valid SQL backup file (no CREATE TABLE / INSERT INTO found).');
-        header('Location: index.php?p=settings'); exit;
-    }
-
-    $dbCfg = json_decode(file_get_contents($dbCfgFile),true)??[];
-    try {
-        $pdo = new PDO(
-            "mysql:host={$dbCfg['host']};port={$dbCfg['port']};dbname={$dbCfg['name']};charset=utf8mb4",
-            $dbCfg['user'], $dbCfg['password'],
-            [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>true]
-        );
-
-        // ── Robust SQL statement parser ──────────────────────────────────────
-        // Correctly handles:
-        //   - Quoted strings (', ", `) with backslash and doubled-quote escapes
-        //   - Line comments: -- ...
-        //   - Block comments: /* ... */  (skipped entirely)
-        //   - MySQL conditional comments: /*!nnnnn ... */ — EXECUTED as SQL
-        //     (these are NOT comments to MySQL — they contain real statements)
-        //   - Statement separator: ;
-        // This is the root cause of "no active transaction" errors — the old
-        // parser incorrectly skipped /*!...*/ the same as /* */ comments, so
-        // FOREIGN_KEY_CHECKS and other session vars were never set/restored.
-        $statements = [];
-        $current    = '';
-        $inString   = false;
-        $stringChar = '';
-        $len        = strlen($sqlContent);
-
-        for ($i = 0; $i < $len; $i++) {
-            $ch = $sqlContent[$i];
-
-            // Inside a quoted string
-            if ($inString) {
-                $current .= $ch;
-                if ($ch === '\\' && $i + 1 < $len) {
-                    $current .= $sqlContent[++$i]; // backslash escape
-                    continue;
-                }
-                if ($ch === $stringChar) {
-                    if ($i + 1 < $len && $sqlContent[$i + 1] === $stringChar) {
-                        $current .= $sqlContent[++$i]; // doubled-quote ('' or "")
-                        continue;
-                    }
-                    $inString = false;
-                }
-                continue;
-            }
-
-            // Start of a quoted string
-            if ($ch === "'" || $ch === '"' || $ch === '`') {
-                $inString   = true;
-                $stringChar = $ch;
-                $current   .= $ch;
-                continue;
-            }
-
-            // Line comment: -- ...  (skip to end of line)
-            if ($ch === '-' && $i + 1 < $len && $sqlContent[$i + 1] === '-') {
-                while ($i < $len && $sqlContent[$i] !== "\n") $i++;
-                continue;
-            }
-
-            // Block or conditional comment starting with /*
-            if ($ch === '/' && $i + 1 < $len && $sqlContent[$i + 1] === '*') {
-                // MySQL conditional comment /*!nnnnn ... */ — treat as executable SQL
-                if ($i + 2 < $len && $sqlContent[$i + 2] === '!') {
-                    $i += 3;
-                    while ($i < $len && ctype_digit($sqlContent[$i])) $i++; // skip version number
-                    // Collect everything up to closing */
-                    $condContent = '';
-                    while ($i + 1 < $len && !($sqlContent[$i] === '*' && $sqlContent[$i + 1] === '/')) {
-                        $condContent .= $sqlContent[$i++];
-                    }
-                    $i += 1; // skip */
-                    // Add the inner content as part of current statement
-                    $current .= ' ' . trim($condContent) . ' ';
-                    continue;
-                }
-                // Regular block comment /* ... */ — skip entirely
-                $i += 2;
-                while ($i + 1 < $len && !($sqlContent[$i] === '*' && $sqlContent[$i + 1] === '/')) $i++;
-                $i += 1; // skip */
-                continue;
-            }
-
-            // Statement terminator
-            if ($ch === ';') {
-                $stmt = trim($current);
-                if ($stmt !== '' && $stmt !== ';') $statements[] = $stmt;
-                $current = '';
-                continue;
-            }
-
-            $current .= $ch;
-        }
-        // Trailing statement without semicolon
-        $stmt = trim($current);
-        if ($stmt !== '' && $stmt !== ';') $statements[] = $stmt;
-
-        if (empty($statements)) {
-            setFlash('danger', 'No valid SQL statements found in the backup file.');
-            header('Location: index.php?p=settings'); exit;
-        }
-
-        // ── Execute statements one by one — NO transaction wrapper ──
-        // MySQL DDL (DROP TABLE, CREATE TABLE) causes an implicit COMMIT, so
-        // wrapping in PDO beginTransaction()/commit() throws "There is no active
-        // transaction" — we execute statement-by-statement exactly like phpMyAdmin.
-        $pdo->exec("SET NAMES utf8mb4");
-        $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");
-        $pdo->exec("SET UNIQUE_CHECKS = 0");
-        $pdo->exec("SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO'");
-
-        $count      = 0;
-        $skipErrors = 0;
-        $restErrors = [];
-        foreach ($statements as $stmt) {
-            $trimmed = trim($stmt);
-            if ($trimmed === '') continue;
-            // Skip pure SQL comments that slipped through
-            if (substr($trimmed, 0, 2) === '--') continue;
-            // Skip LOCK/UNLOCK TABLES — harmless to skip, avoids privilege errors on shared hosts
-            $upper12 = strtoupper(substr($trimmed, 0, 12));
-            if (strpos($upper12, 'LOCK TABLE') === 0 || strpos($upper12, 'UNLOCK TABL') === 0) continue;
-            // Skip CREATE DATABASE and USE — shared hosting users have no CREATE DATABASE
-            // privilege. The PDO DSN already targets the correct database.
-            $upper16 = strtoupper(substr($trimmed, 0, 16));
-            if (strpos($upper16, 'CREATE DATABASE') === 0) continue;
-            if (strtoupper(substr($trimmed, 0, 4)) === 'USE ') continue;
-            // Reject dangerous privilege/file/routine SQL statements
-            if (preg_match('/^\s*(GRANT|REVOKE|CREATE\s+USER|DROP\s+USER|ALTER\s+USER|SET\s+GLOBAL|CREATE\s+FUNCTION|CREATE\s+PROCEDURE|CREATE\s+TRIGGER)\b/i', $trimmed)
-                || preg_match('/\b(INTO\s+OUTFILE|INTO\s+DUMPFILE|LOAD_FILE\s*\()\b/i', $trimmed)) {
-                $restErrors[] = 'Blocked unsafe SQL statement: ' . substr($trimmed, 0, 80);
-                continue;
-            }
-            try {
-                $pdo->exec($trimmed);
-                $count++;
-            } catch (PDOException $e) {
-                $msg = $e->getMessage();
-                // Silently skip "already exists" — DROP IF EXISTS should prevent this,
-                // but handle it gracefully if importing into an existing populated DB
-                if (stripos($msg, 'already exists') !== false ||
-                    stripos($msg, 'Duplicate entry') !== false) {
-                    $skipErrors++;
-                    continue;
-                }
-                // Unknown column / table on re-import — tolerate
-                if (stripos($msg, 'Unknown column') !== false ||
-                    stripos($msg, 'Unknown table') !== false) {
-                    $skipErrors++;
-                    continue;
-                }
-                $restErrors[] = substr($trimmed, 0, 120) . ' → ' . $msg;
-                if (count($restErrors) >= 5) {
-                    $restErrors[] = '...further errors suppressed';
-                    break;
-                }
-            }
-        }
-
-        $pdo->exec("SET FOREIGN_KEY_CHECKS = 1");
-        $pdo->exec("SET UNIQUE_CHECKS = 1");
-
-        // Bust the settings cache so the restored settings load immediately
-        $GLOBALS['_settings_cache'] = null;
-        // Auto-repair currency field if it got corrupted during restore
-        try {
-            $cfgAfter = $pdo->query("SELECT currency FROM settings LIMIT 1")->fetch(PDO::FETCH_ASSOC);
-            $rawCur = $cfgAfter['currency'] ?? '';
-            $safeCurs = ['&#8377;','$','&euro;','&pound;','&#165;'];
-            if (!in_array($rawCur, $safeCurs, true)) {
-                $pdo->exec("UPDATE settings SET currency='&#8377;' LIMIT 1");
-            }
-        } catch(Exception $e) { /* non-fatal */ }
-
-        $skipNote = $skipErrors > 0 ? " ({$skipErrors} 'already exists' skipped safely)" : '';
-        if(empty($restErrors)){
-            setFlash('success',"Restore completed successfully. {$count} statements executed{$skipNote}. Please log out and back in to reload settings.");
-        } else {
-            setFlash('danger','Restore finished with '.count($restErrors).' error(s): '.implode(' | ', array_slice($restErrors,0,3)));
-        }
-        header('Location: index.php?p=settings'); exit;
-
-    } catch(Exception $ex){
-        setFlash('danger','Restore failed: '.$ex->getMessage());
-        header('Location: index.php?p=settings'); exit;
-    }
+    logSecurityEvent('db_restore', 'rejected', 'Strict signed-backup verification not configured');
+    setFlash('danger', 'Database restore rejected: cryptographic backup verification is not configured.');
+    header('Location: index.php?p=settings'); exit;
 }
 
 
@@ -681,17 +472,11 @@ adminHeader('Settings','settings');
       </div>
       <div style="padding-top:16px;border-top:1px solid var(--g3)">
         <div style="font-size:.82rem;font-weight:600;color:var(--navy);margin-bottom:6px">Restore</div>
-        <div class="alert alert-warning" style="margin-bottom:10px"><span class="alert-body"><strong>Warning:</strong> This will overwrite ALL current data. Take a backup first.</span></div>
-        <form method="POST" enctype="multipart/form-data"><?=csrfField()?><input type="hidden" name="action" value="restore_mysql">
-          <div class="form-group"><label class="form-label">Upload .sql File</label>
-            <input class="form-control" type="file" name="sql_file" accept=".sql" required>
-            <div class="form-hint">Accepts BarakMediQ backups or phpMyAdmin exports.</div>
-          </div>
-          <button type="submit" class="btn btn-danger" onclick="return confirm('This will OVERWRITE all current data.\n\nAre you absolutely sure?')">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
-            Restore Database
-          </button>
-        </form>
+        <?php if(!defined('ALLOW_DB_RESTORE') || !ALLOW_DB_RESTORE): ?>
+        <div class="alert alert-info" style="margin-bottom:0"><span class="alert-body">
+          <strong>Web SQL Restore Disabled (Security Policy):</strong> Arbitrary SQL upload via browser is disabled to prevent unauthorized database modification. To restore a backup, import your downloaded <code>.sql</code> file via <strong>phpMyAdmin</strong> or the <strong>MySQL CLI</strong> (<code>mysql -u user -p drxstore &lt; backup.sql</code>).
+        </span></div>
+        <?php endif; ?>
       </div>
       <?php else: ?>
       <div class="alert alert-info" style="margin-bottom:14px"><span class="alert-body">

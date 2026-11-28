@@ -64,7 +64,8 @@ function _navItem(string $page, string $label, string $icon, string $active, int
     $url = 'index.php?p=' . $page;
     $cls = $active === $page ? ' active' : '';
     $b   = $badge > 0 ? '<span class="sb-badge">' . $badge . '</span>' : '';
-    return "<li><a href=\"{$url}\" class=\"{$cls}\">{$niHtml}{$label}{$b}</a></li>\n";
+    $lblAttr = htmlspecialchars(strip_tags($label), ENT_QUOTES);
+    return "<li><a href=\"{$url}\" class=\"{$cls}\" title=\"{$lblAttr}\" aria-label=\"{$lblAttr}\">{$niHtml}<span class=\"sb-lbl\">{$label}</span>{$b}</a></li>\n";
 }
 
 function adminHeader(string $title, string $activePage = ''): void {
@@ -98,7 +99,7 @@ function adminHeader(string $title, string $activePage = ''): void {
         if ($nActSupMsg > 0)  $notifItems .= '<a href="index.php?p=suppliers" style="display:block;padding:8px 14px;border-bottom:1px solid #e4e7ed;font-size:.8rem;color:#1a1e2e;text-decoration:none">' . $nActSupMsg . ' unread supplier message' . ($nActSupMsg>1?'s':'') . '</a>';
         if ($nActPatMsg > 0)  $notifItems .= '<a href="index.php?p=patient_messages" style="display:block;padding:8px 14px;border-bottom:1px solid #e4e7ed;font-size:.8rem;color:#1a1e2e;text-decoration:none">' . $nActPatMsg . ' unread patient message' . ($nActPatMsg>1?'s':'') . '</a>';
         $notifBadge = '<div style="position:relative;display:inline-block" class="no-print" id="notifWrap">'
-            . '<button id="notifBtn" style="background:none;border:1px solid #fecaca;border-radius:50%;width:32px;height:32px;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:center">'
+            . '<button type="button" id="notifBtn" aria-label="Notifications" aria-expanded="false" style="background:none;border:1px solid #fecaca;border-radius:50%;width:32px;height:32px;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:center">'
             . '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#991b1b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>'
             . '<span style="position:absolute;top:-2px;right:-2px;background:#991b1b;color:#fff;font-size:.55rem;font-weight:700;padding:1px 4px;border-radius:9px;min-width:14px;text-align:center">' . $nActTotal . '</span>'
             . '</button>'
@@ -112,32 +113,40 @@ function adminHeader(string $title, string $activePage = ''): void {
     if ($flash) {
         $ft = htmlspecialchars($flash['type'], ENT_QUOTES);
         $fm = htmlspecialchars($flash['msg'],  ENT_QUOTES);
-        $flashHtml = '<div class="alert alert-'.$ft.'"><span class="alert-body">'.$fm.'</span><button class="alert-close" onclick="this.parentElement.remove()">&#x2715;</button></div>';
+        $flashHtml = '<div class="alert alert-'.$ft.'"><span class="alert-body">'.$fm.'</span><button type="button" class="alert-close" aria-label="Close alert" onclick="this.parentElement.remove()">&#x2715;</button></div>';
     }
 
-    echo '<!DOCTYPE html><html lang="en"><head>' . "\n";
+    echo '<!DOCTYPE html><html lang="en" data-theme="light"><head>' . "\n";
     echo '<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">' . "\n";
     echo '<title>' . $titleE . ' &mdash; ' . $storeE . '</title>' . "\n";
+    echo '<script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);document.documentElement.setAttribute("data-bs-theme",d);}catch(e){}})();</script>' . "\n";
     echo '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' . "\n";
     echo '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">' . "\n";
+    echo '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" crossorigin="anonymous">' . "\n";
+    echo '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous">' . "\n";
     echo '<link rel="stylesheet" href="' . assetUrl('assets/css/app.css') . '">' . "\n";
+    echo '<link rel="stylesheet" href="' . assetUrl('assets/css/erp-theme.css') . '">' . "\n";
     echo '<link rel="icon" href="data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 100 100\'><rect width=\'100\' height=\'100\' rx=\'20\' fill=\'%230a2342\'/><text y=\'.88em\' x=\'.1em\' font-size=\'75\' fill=\'white\'>Rx</text></svg>">' . "\n";
-    echo '</head><body><div class="app-layout"><div class="mob-overlay" id="mobOverlay"></div>' . "\n";
+    echo '</head><body>' . "\n";
+    echo '<a href="#mainContent" class="skip-link">Skip to main content</a>' . "\n";
+    echo '<div id="erpLiveRegion" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>' . "\n";
+    echo '<div class="app-layout"><div class="mob-overlay" id="mobOverlay"></div>' . "\n";
 
     // Sidebar
-    echo '<nav class="sidebar" id="sidebar">' . "\n";
-    echo '<div class="sb-head"><div class="sb-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg></div><div><div class="sb-title">' . $storeE . '</div><div class="sb-portal">Admin Portal</div></div></div>' . "\n";
+    echo '<nav class="sidebar" id="sidebar" aria-label="Primary Navigation">' . "\n";
+    echo '<div class="sb-head"><div class="sb-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg></div><div><div class="sb-title">' . $storeE . '</div><div class="sb-portal">Admin ERP</div></div></div>' . "\n";
 
-    echo '<div class="sb-section">Overview</div><ul class="sb-nav">';
+    $grpChevron = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>';
+    echo '<button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpOverview">Overview ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpOverview">';
     echo _navItem('dashboard','Dashboard','grid',$activePage);
-    echo '</ul><div class="sb-section">Inventory</div><ul class="sb-nav">';
+    echo '</ul><button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpInv">Inventory ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpInv">';
     echo _navItem('medicines','Medicines','pill',$activePage);
     echo _navItem('batches','Batches &amp; Stock','box',$activePage,$nAlt);
     echo _navItem('adjust','Stock Adjustment','sliders',$activePage);
     $nMsg = (int)$db->count('supplier_messages', fn($m) => ($m['status']??'') === 'unread');
     echo _navItem('suppliers','Suppliers','building',$activePage,$nMsg);
     echo _navItem('purchase','Purchase Orders','truck',$activePage);
-    echo '</ul><div class="sb-section">Sales</div><ul class="sb-nav">';
+    echo '</ul><button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpSales">Sales ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpSales">';
     echo _navItem('sales','New Sale / POS','pos',$activePage);
     echo _navItem('sales_hist','Sales History','list',$activePage);
     echo _navItem('customers','Customers','users',$activePage);
@@ -146,11 +155,11 @@ function adminHeader(string $title, string $activePage = ''): void {
     $nPMsg = (int)$db->count('patient_messages', fn($m) => ($m['direction']??'in') === 'in' && !($m['is_read']??false));
     echo _navItem('patient_messages','Patient Messages','mail',$activePage,$nPMsg);
     echo _navItem('discounts','Discounts','tag',$activePage);
-    echo '</ul><div class="sb-section">Finance</div><ul class="sb-nav">';
+    echo '</ul><button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpFin">Finance ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpFin">';
     echo _navItem('ledger','Ledger','book',$activePage);
     echo _navItem('reports','Analytics','chart',$activePage);
     echo _navItem('expiry','Expiry Report','clock',$activePage,$nExp);
-    echo '</ul><div class="sb-section">Administration</div><ul class="sb-nav">';
+    echo '</ul><button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpAdmin">Administration ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpAdmin">';
     if (($_SESSION['admin_role']??'') === 'admin') {
         echo _navItem('users','User Management','user',$activePage);
     }
@@ -166,21 +175,55 @@ function adminHeader(string $title, string $activePage = ''): void {
     // Main
     echo '<div class="main-content"><header class="topbar">';
     echo '<div class="topbar-left">';
-    echo '<button class="menu-btn" id="menuBtn" aria-label="Open navigation" onclick="openSidebar()" ontouchend="event.preventDefault();openSidebar()"><span></span><span></span><span></span></button>';
+    echo '<button type="button" class="menu-btn" id="menuBtn" aria-label="Open navigation"><span></span><span></span><span></span></button>';
+    echo '<button type="button" class="erp-icon-btn no-print d-none d-lg-inline-flex" id="sbCollapseBtn" aria-label="Toggle sidebar" aria-expanded="true" title="Toggle Sidebar"><i class="fa-solid fa-bars-staggered"></i></button>';
     echo '<span class="topbar-title">' . $titleE . '</span>';
     echo '</div><div class="topbar-right">';
+    echo '<button type="button" class="erp-search-trigger no-print" onclick="openModal(\'erpSearchModal\')" aria-label="Global search (Ctrl+Shift+K or /)"><i class="fa-solid fa-magnifying-glass"></i><span>Search...</span><kbd>/</kbd></button>';
+    echo '<span class="erp-store-pill no-print" title="Active Pharmacy Store"><i class="fa-solid fa-clinic-medical"></i> ' . $storeE . '</span>';
+    echo '<select id="erpThemeSelect" class="erp-theme-select no-print" aria-label="Select color theme" onchange="setErpTheme(this.value)"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Auto</option></select>';
+    echo '<button type="button" class="erp-icon-btn no-print" onclick="openModal(\'erpHelpModal\')" aria-label="Keyboard shortcuts (Ctrl+/)" title="Keyboard Shortcuts (Ctrl+/)"><i class="fa-regular fa-keyboard"></i></button>';
     echo $alert;
     echo $notifBadge;
     echo '<a href="index.php?p=sales" class="topbar-new no-print">+ New Sale</a>';
     echo '<div class="user-chip"><div class="u-avatar">' . $initial . '</div><span class="u-name">' . $nameE . '</span></div>';
     echo '</div></header>';
-    echo '<div class="page-wrap">' . "\n";
+    echo '<nav class="erp-breadcrumbs no-print" aria-label="Breadcrumb"><a href="index.php?p=dashboard">Home</a><span>/</span><span aria-current="page">' . $titleE . '</span></nav>';
+    echo '<main class="page-wrap" id="mainContent" tabindex="-1">' . "\n";
     echo $flashHtml;
 }
 
 function adminFooter(): void {
-    echo '</div></div></div>';
+    echo '</main></div></div>';
+    // Global Search Modal
+    echo '<div class="modal-overlay no-print" id="erpSearchModal" aria-labelledby="erpSearchTitle"><div class="modal"><div class="modal-hdr"><span class="modal-title" id="erpSearchTitle"><i class="fa-solid fa-magnifying-glass me-2"></i>Quick Navigation</span><button type="button" class="modal-x" aria-label="Close" onclick="closeModal(\'erpSearchModal\')">&#x2715;</button></div><div class="modal-body">';
+    echo '<input type="search" class="form-control mb-2" placeholder="Type a module name (e.g. POS, Medicines, Reports)..." oninput="filterErpNav(this.value)" aria-label="Filter modules">';
+    echo '<div id="erpSearchResults" style="display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto">';
+    $qLinks = [
+        ['dashboard','Dashboard','Alt+H'],['sales','New Sale / POS','Alt+S'],
+        ['medicines','Medicines','Alt+M'],['batches','Batches & Stock','Alt+I'],
+        ['purchase','Purchase Orders','Alt+P'],['reports','Analytics & Reports','Alt+R'],
+        ['customers','Customers',''],['suppliers','Suppliers',''],
+        ['returns','Returns',''],['ledger','Ledger',''],
+    ];
+    foreach ($qLinks as $ql) {
+        echo '<a href="index.php?p=' . $ql[0] . '" class="btn btn-ghost" style="justify-content:space-between;text-align:left"><span>' . $ql[1] . '</span>' . ($ql[2] ? '<kbd>' . $ql[2] . '</kbd>' : '') . '</a>';
+    }
+    echo '</div></div></div></div>';
+
+    // Keyboard Shortcuts Help Modal
+    echo '<div class="modal-overlay no-print" id="erpHelpModal" aria-labelledby="erpHelpTitle"><div class="modal modal-lg"><div class="modal-hdr"><span class="modal-title" id="erpHelpTitle"><i class="fa-regular fa-keyboard me-2"></i>Keyboard Shortcuts</span><button type="button" class="modal-x" aria-label="Close" onclick="closeModal(\'erpHelpModal\')">&#x2715;</button></div><div class="modal-body">';
+    echo '<p class="text-sm text-muted mb-2">Global Navigation</p><div class="erp-shortcut-grid mb-3">';
+    $gKeys = [['Dashboard','Alt + H'],['POS / New Sale','Alt + S'],['Medicines','Alt + M'],['Purchases','Alt + P'],['Inventory / Batches','Alt + I'],['Reports','Alt + R'],['Quick Search','/ or Ctrl+Shift+K'],['Shortcut Help','Ctrl + /'],['Close Modal / Menu','Esc']];
+    foreach ($gKeys as $gk) echo '<div class="erp-shortcut-row"><span>' . $gk[0] . '</span><kbd>' . $gk[1] . '</kbd></div>';
+    echo '</div><p class="text-sm text-muted mb-2">POS Terminal</p><div class="erp-shortcut-grid">';
+    $pKeys = [['Medicine Search','F2'],['Barcode Input','F3'],['Customer Search','F4'],['Discount','F6'],['Payment Method','F8'],['Proceed to Payment','F9'],['Print Invoice','Alt + Shift + P']];
+    foreach ($pKeys as $pk) echo '<div class="erp-shortcut-row"><span>' . $pk[0] . '</span><kbd>' . $pk[1] . '</kbd></div>';
+    echo '</div></div></div></div>';
+
+    echo '<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>';
     echo '<script src="' . assetUrl('assets/js/app.js') . '"></script>';
+    echo '<script src="' . assetUrl('assets/js/erp-theme.js') . '"></script>';
     echo attrComment();
     echo '</body></html>' . "\n";
 }

@@ -7,8 +7,8 @@ $sup=$db->findOne('suppliers',fn($s)=>$s['id']==$po['supplier_id']);
 $items=$db->find('po_items',fn($i)=>(int)($i['po_id']??0)===(int)$id);
 $medMap=[]; foreach($db->table('medicines') as $m) $medMap[$m['id']]=$m;
 $cfg=getSettings();
-$chipMap=['pending'=>'chip-orange','price_updated'=>'chip-orange','confirmed'=>'chip-blue','shipped'=>'chip-purple','received'=>'chip-green','cancelled'=>'chip-red'];
-$stLabel=match($po['status']??'pending'){'confirmed'=>'Confirmed','shipped'=>'Shipped / Dispatched','received'=>'Received','price_updated'=>'Price Updated — Awaiting Confirmation','cancelled'=>'Cancelled',default=>'Pending'};
+$chipMap=['pending'=>'chip-orange','price_updated'=>'chip-orange','confirmed'=>'chip-blue','shipped'=>'chip-purple','partial'=>'chip-blue','received'=>'chip-green','cancelled'=>'chip-red'];
+$stLabel=match($po['status']??'pending'){'confirmed'=>'Confirmed','shipped'=>'Shipped / Dispatched','partial'=>'Partially Received','received'=>'Received','price_updated'=>'Price Updated — Awaiting Confirmation','cancelled'=>'Cancelled',default=>'Pending'};
 adminHeader(poNo($id),'purchase');
 ?>
 <div class="page-hdr no-print">
@@ -16,7 +16,7 @@ adminHeader(poNo($id),'purchase');
   <div class="page-actions">
     <button class="btn btn-primary" onclick="doPrint('purchase')">Print</button>
     <a href="index.php?p=purchase" class="btn btn-ghost">Back</a>
-    <?php if(in_array($po['status']??'',['pending','confirmed','shipped'])):?>
+    <?php if(in_array($po['status']??'',['pending','confirmed','shipped','partial'])):?>
     <button class="btn btn-success" onclick="openReceiveModalDirect()">Mark as Received</button>
     <?php /* price_updated: admin must confirm first before receiving */ ?>
     <?php endif;?>

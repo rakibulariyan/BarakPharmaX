@@ -75,7 +75,7 @@ adminHeader('Customers','customers');
   <?php endif;?>
 </div></div>
 <div class="modal-overlay <?=($edit||!empty($errors))?'open':''?>" id="cModal">
-  <div class="modal"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Customer</span><button class="modal-x" onclick="closeModal('cModal')">x</button></div>
+  <div class="modal"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Customer</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('cModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?><input type="hidden" name="action" value="<?=$edit?'edit':'add'?>">
       <?php if($edit):?><input type="hidden" name="id" value="<?=$edit['id']?>"><?php endif;?>

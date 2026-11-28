@@ -51,7 +51,9 @@ $flash = getFlash();
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="<?php echo assetUrl('assets/css/app.css'); ?>"><?php echo attrMeta(); ?>
+<script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);}catch(e){}})();</script>
+<link rel="stylesheet" href="<?php echo assetUrl('assets/css/app.css'); ?>">
+<link rel="stylesheet" href="<?php echo assetUrl('assets/css/erp-theme.css'); ?>"><?php echo attrMeta(); ?>
 </head>
 <body>
 <div class="auth-page">

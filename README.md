@@ -49,7 +49,7 @@
 - View purchase history with printable invoices
 - Submit return requests (store notified by email)
 - Profile management
-- Forgot password → contact `psRakibul Ariyan@zohomail.in`
+- Forgot password → contact `connect@barakwebsoft.com`
 
 ### Security
 - BCrypt password hashing
@@ -100,7 +100,7 @@ BarakMediQ/
 
 ## 📧 Contact
 **Developer:** Rakibul Ariyan  
-**Email:** psRakibul Ariyan@zohomail.in  
+**Email:** connect@barakwebsoft.com  
 
 ---
 

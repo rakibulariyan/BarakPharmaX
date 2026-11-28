@@ -38,10 +38,15 @@ $inclTotal = 0.0;
 $discAmt   = 0.0;
 $discName  = '';
 $grand     = 0.0;
+$paidAmt   = 0.0;
+$dueAmt    = 0.0;
+$payStatus = 'paid';
+$rawPaid   = post('paid_amount', '');
 
 $runSale = function() use (
     $db, &$cart, $today, $custId, $pmeth, $upiRef, $chequeNo, $chequeBank, $chequeDate,
-    &$discId, $discPct, &$saleId, &$sub, &$gstAmt, &$inclTotal, &$discAmt, &$discName, &$grand
+    &$discId, $discPct, &$saleId, &$sub, &$gstAmt, &$inclTotal, &$discAmt, &$discName, &$grand,
+    &$paidAmt, &$dueAmt, &$payStatus, $rawPaid
 ) {
     // 1. Lock all involved batches FOR UPDATE and aggregate quantities per batch
     $batchRows = [];
@@ -128,6 +133,13 @@ $runSale = function() use (
         $discAmt = min($inclTotal, round($inclTotal * ($discPct / 100), 2));
     }
     $grand = max(0.0, round($inclTotal - $discAmt, 2));
+    if ($rawPaid !== '' && is_numeric($rawPaid)) {
+        $paidAmt = max(0.0, min($grand, round((float)$rawPaid, 2)));
+    } else {
+        $paidAmt = ($pmeth === 'credit') ? 0.0 : $grand;
+    }
+    $dueAmt    = max(0.0, round($grand - $paidAmt, 2));
+    $payStatus = ($dueAmt <= 0.0) ? 'paid' : (($paidAmt > 0.0) ? 'partial' : 'due');
 
     // 4. Insert sale
     $saleId = $db->insert('sales', [
@@ -138,6 +150,9 @@ $runSale = function() use (
         'discount_amount' => $discAmt,
         'discount_id'     => $discId,
         'grand_total'     => $grand,
+        'paid_amount'     => $paidAmt,
+        'due_amount'      => $dueAmt,
+        'payment_status'  => $payStatus,
         'payment_method'  => $pmeth,
         'upi_ref'         => $upiRef,
         'cheque_no'       => $chequeNo,
@@ -154,12 +169,14 @@ $runSale = function() use (
         $qty   = (int)$item['qty'];
 
         $db->insert('sales_items', [
-            'sale_id'     => $saleId,
-            'medicine_id' => $mid,
-            'batch_id'    => $bid,
-            'quantity'    => $qty,
-            'mrp'         => $item['mrp'],
-            'price'       => $item['price'],
+            'sale_id'        => $saleId,
+            'medicine_id'    => $mid,
+            'batch_id'       => $bid,
+            'quantity'       => $qty,
+            'purchase_price' => (float)($batchRows[$bid]['purchase_price'] ?? 0),
+            'gst_percent'    => $item['gst_pct'],
+            'mrp'            => $item['mrp'],
+            'price'          => $item['price'],
         ]);
 
         $batchQtyOld = (int)($batchRows[$bid]['quantity'] ?? 0);
@@ -241,8 +258,11 @@ $_SESSION['last_invoice'] = [
     'disc'       => $discAmt,
     'disc_name'  => $discName,
     'disc_pct'   => $discPct,
-    'grand'      => $grand,
-    'customer_id'=> $custId,
+    'grand'          => $grand,
+    'paid_amount'    => $paidAmt,
+    'due_amount'     => $dueAmt,
+    'payment_status' => $payStatus,
+    'customer_id'    => $custId,
     'payment'    => $pmeth,
     'upi_ref'    => $upiRef,
     'cheque_no'  => $chequeNo,

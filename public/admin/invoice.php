@@ -25,7 +25,7 @@ adminHeader('Invoice ' . invNo($inv['sale_id']), 'sales');
 <div class="page-hdr no-print">
   <div><div class="page-title">Invoice <?=invNo($inv['sale_id'])?></div></div>
   <div class="page-actions">
-    <button class="btn btn-primary" onclick="window.print()">Print / Save PDF</button>
+    <button type="button" class="btn btn-primary" onclick="window.print()">Print / Save PDF <kbd style="font-size:.66rem;margin-left:4px;opacity:.85">Alt+Shift+P</kbd></button>
     <a href="index.php?p=sales" class="btn btn-ghost">+ New Sale</a>
     <a href="index.php?p=sales_hist" class="btn btn-ghost">Sales History</a>
   </div>
@@ -92,7 +92,14 @@ adminHeader('Invoice ' . invNo($inv['sale_id']), 'sales');
         <p class="text-sm text-muted">Bank: <?=e($inv['cheque_bank']??'')?></p>
         <p class="text-sm text-muted">Date: <?=dateF($inv['cheque_date']??'')?></p>
         <?php endif;?>
-        <p class="text-sm text-muted" style="margin-top:4px">Status: <span style="color:var(--green);font-weight:700">PAID</span></p>
+        <?php
+          $pSt = strtoupper($inv['payment_status'] ?? 'paid');
+          $pCol = $pSt === 'PAID' ? 'var(--green)' : ($pSt === 'PARTIAL' ? 'var(--orange)' : 'var(--red)');
+        ?>
+        <p class="text-sm text-muted" style="margin-top:4px">Status: <span style="color:<?=$pCol?>;font-weight:700"><?=e($pSt)?></span></p>
+        <?php if(($inv['due_amount']??0)>0):?>
+        <p class="text-sm text-muted">Paid: <?=money($inv['paid_amount']??0)?> | Due: <strong style="color:var(--red)"><?=money($inv['due_amount']??0)?></strong></p>
+        <?php endif;?>
       </div>
     </div>
 

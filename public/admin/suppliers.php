@@ -24,7 +24,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 $d['created_at']=date('Y-m-d H:i:s');
                 $sid=$db->insert('suppliers',$d);
                 if($sup_user&&$sup_pass){
-                    $db->insert('supplier_users',[
+                    $suId = $db->insert('supplier_users',[
                         'supplier_id'=>$sid,
                         'username'=>$sup_user,
                         'password'=>password_hash($sup_pass,PASSWORD_BCRYPT),
@@ -32,9 +32,20 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                         'active'=>1,
                         'created_at'=>date('Y-m-d H:i:s'),
                     ]);
-                    if($email){
+                    if($email && filter_var($email, FILTER_VALIDATE_EMAIL)){
+                        $tok = secureToken();
+                        $db->insert('password_resets', [
+                            'portal'     => 'supplier',
+                            'user_id'    => (int)$suId,
+                            'email'      => $email,
+                            'token'      => $tok,
+                            'expires_at' => date('Y-m-d H:i:s', time() + 86400),
+                            'used_at'    => null,
+                            'created_at' => date('Y-m-d H:i:s'),
+                        ]);
                         $store=storeName(); $storeEmail=storeEmail();
-                        $body=mailWrap("Supplier Account Created","<p>Dear {$name},</p><p>Your supplier portal account has been created for <strong>{$store}</strong>.</p><p><strong>Login URL:</strong> <code>".($_SERVER['HTTP_HOST']??'')."/index.php?p=sup_login</code><br><strong>Username:</strong> <code>{$sup_user}</code><br><strong>Password:</strong> <code>{$sup_pass}</code></p><p>Please change your password after first login.</p><p>Contact us: <a href='mailto:".$storeEmail."'>".$storeEmail."</a></p>");
+                        $resetUrl = siteUrl('reset_password', ['token' => $tok]);
+                        $body=mailWrap("Supplier Account Created","<p>Dear ".e($name).",</p><p>Your supplier portal account has been created for <strong>".e($store)."</strong>.</p><p><strong>Username:</strong> <code>".e($sup_user)."</code></p><p><a href='{$resetUrl}' class='btn'>Set Your Password</a></p><p>Or copy this link: <code>{$resetUrl}</code></p><p>Contact us: <a href='mailto:".e($storeEmail)."'>".e($storeEmail)."</a></p>");
                         sendMail($email,"Your Supplier Portal Account — {$store}",$body);
                     }
                 }
@@ -129,9 +140,19 @@ adminHeader('Suppliers','suppliers');
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>#</th><th>Company</th><th>Contact</th><th>Phone</th><th>Email</th><th>GST</th><th>DL No.</th><th>Portal</th><th>Batches</th><th></th></tr></thead>
     <tbody>
-    <?php foreach($sups as $s):
-      $bc=$db->count('batches',fn($b)=>($b['supplier_id']??null)==$s['id']);
-      $hasPortal=$db->count('supplier_users',fn($u)=>($u['supplier_id']??0)==$s['id'])>0;
+    <?php
+    $supBatchCounts = [];
+    foreach ($db->table('batches') as $bx) {
+        $sid_ = (int)($bx['supplier_id'] ?? 0);
+        if ($sid_ > 0) $supBatchCounts[$sid_] = ($supBatchCounts[$sid_] ?? 0) + 1;
+    }
+    $supPortalSet = [];
+    foreach ($db->table('supplier_users') as $su_) {
+        $supPortalSet[(int)($su_['supplier_id'] ?? 0)] = true;
+    }
+    foreach($sups as $s):
+      $bc = $supBatchCounts[(int)$s['id']] ?? 0;
+      $hasPortal = !empty($supPortalSet[(int)$s['id']]);
     ?>
     <tr>
       <td class="text-muted text-sm"><?=e($s['id'])?></td>
@@ -159,7 +180,7 @@ adminHeader('Suppliers','suppliers');
   <?php endif;?>
 </div></div>
 <div class="modal-overlay <?=($edit||!empty($errors))?'open':''?>" id="sModal">
-  <div class="modal"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Supplier</span><button class="modal-x" onclick="closeModal('sModal')">x</button></div>
+  <div class="modal"><div class="modal-hdr"><span class="modal-title"><?=$edit?'Edit':'Add'?> Supplier</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('sModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?><input type="hidden" name="action" value="<?=$edit?'edit':'add'?>">
       <?php if($edit):?><input type="hidden" name="id" value="<?=$edit['id']?>"><?php endif;?>
@@ -243,7 +264,7 @@ function toggleReply(id){var el=document.getElementById(id);el.style.display=el.
 </script>
 <!-- Reply Modal -->
 <div class="modal-overlay" id="replyModal">
-  <div class="modal"><div class="modal-hdr"><span class="modal-title">Reply to Supplier</span><button class="modal-x" onclick="closeModal('replyModal')">&#x2715;</button></div>
+  <div class="modal"><div class="modal-hdr"><span class="modal-title">Reply to Supplier</span><button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('replyModal')">&#x2715;</button></div>
     <form method="POST"><div class="modal-body">
       <?=csrfField()?>
       <input type="hidden" name="action" value="reply_supplier">

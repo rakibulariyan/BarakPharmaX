@@ -36,22 +36,23 @@ if($selDisc){
 $finalTotal=max(0,$cartTotal-$discAmt);
 adminHeader('New Sale / POS','sales');
 ?>
-<div class="page-hdr"><div><div class="page-title">New Sale — POS</div><div class="page-sub"><?=date('d M Y, h:i A')?></div></div>
+<div class="page-hdr"><div><div class="page-title">New Sale &mdash; POS</div><div class="page-sub"><?=date('d M Y, h:i A')?> &nbsp;|&nbsp; <span class="text-muted">Shortcuts: <kbd>F2</kbd> Medicine, <kbd>F4</kbd> Customer, <kbd>F6</kbd> Discount, <kbd>F8</kbd> Payment, <kbd>F9</kbd> Checkout</span></div></div>
 <?php if(!empty($_SESSION['cart'])):?><span class="chip chip-blue"><?=count($_SESSION['cart'])?> item(s) in cart</span><?php endif;?></div>
 
-<div style="display:grid;grid-template-columns:1fr 360px;gap:16px;align-items:start">
+<div class="pos-grid">
 <div>
   <!-- Customer -->
-  <div class="card mb-2"><div class="card-hdr"><div class="card-title">Customer</div></div><div class="card-body">
+  <div class="card mb-2"><div class="card-hdr"><div class="card-title">Customer <kbd style="font-size:.68rem;margin-left:6px">F4</kbd></div></div><div class="card-body">
     <form method="POST" action="index.php?p=cart_setcust" class="flex gap-2 flex-wrap items-end">
       <?=csrfField()?>
       <div class="form-group" style="flex:1;min-width:180px;margin:0">
-        <select class="form-control" name="customer_id" data-searchable data-placeholder="Walk-in Customer">
+        <label for="customer_id" class="visually-hidden">Customer</label>
+        <select class="form-control" name="customer_id" id="customer_id" data-searchable data-placeholder="Select customer (Walk-in)">
           <option value="">Walk-in Customer</option>
           <?php foreach($customers as $c):?><option value="<?=e($c['id'])?>" <?=($_SESSION['cart_cust']??'')==$c['id']?'selected':''?>><?=e($c['name'])?> — <?=e($c['phone'])?></option><?php endforeach;?>
         </select>
       </div>
-      <button type="submit" class="btn btn-primary">Set</button>
+      <button type="submit" class="btn btn-ghost pos-set-btn">Set</button>
     </form>
     <?php if(!empty($_SESSION['cart_cust'])): $cc=$db->findOne('customers',fn($c)=>$c['id']==$_SESSION['cart_cust']);?>
       <?php if($cc):?><div class="alert alert-info mt-1" style="padding:6px 10px;font-size:.8rem"><span class="alert-body">Customer: <strong><?=e($cc['name'])?></strong> — <?=e($cc['phone'])?></span></div><?php endif;?>
@@ -63,53 +64,64 @@ adminHeader('New Sale / POS','sales');
     <form method="POST" action="index.php?p=cart_add">
       <?=csrfField()?>
       <div class="form-row-2">
-        <div class="form-group"><label class="form-label">Medicine</label>
-          <select class="form-control" name="medicine_id" id="medicine_id" onchange="loadBatches()" required data-searchable data-placeholder="— Search Medicine —">
+        <div class="form-group"><label class="form-label" for="medicine_id">Medicine <kbd style="font-size:.66rem">F2</kbd></label>
+          <select class="form-control" name="medicine_id" id="medicine_id" onchange="loadBatches()" required data-searchable data-placeholder="Search or select medicine">
             <option value="">— Select —</option>
             <?php foreach($medicines as $m):?><option value="<?=e($m['id'])?>"><?=e($m['name'])?></option><?php endforeach;?>
           </select>
         </div>
-        <div class="form-group"><label class="form-label">Batch</label>
-          <select class="form-control" name="batch_id" id="batch_id" onchange="updateBatchInfo()" required data-searchable data-placeholder="— Select Batch —">
+        <div class="form-group"><label class="form-label" for="batch_id">Batch</label>
+          <select class="form-control" name="batch_id" id="batch_id" onchange="updateBatchInfo()" required data-searchable data-placeholder="Select batch">
             <option value="">Select medicine first</option>
           </select>
         </div>
       </div>
-      <div style="display:flex;gap:20px;padding:10px 14px;background:var(--g1);border-radius:var(--rl);margin-bottom:12px;font-size:.83rem">
+      <div aria-live="polite" style="display:flex;gap:20px;padding:10px 14px;background:var(--g1);border-radius:var(--rl);margin-bottom:12px;font-size:.83rem">
         <div><span class="text-muted">Stock:</span> <strong id="stock_display">—</strong></div>
         <div><span class="text-muted">MRP:</span> <strong id="mrp_display">—</strong></div>
       </div>
       <div class="form-row-2">
-        <div class="form-group"><label class="form-label">Quantity</label><input class="form-control" type="number" name="qty" id="qty" min="1" value="1" required></div>
-        <div class="form-group"><label class="form-label">Discount (applies to whole sale)</label>
+        <div class="form-group"><label class="form-label" for="qty">Quantity</label><input class="form-control" type="number" name="qty" id="qty" min="1" value="1" required></div>
+        <div class="form-group"><label class="form-label" for="discount_id">Discount (applies to whole sale) <kbd style="font-size:.66rem">F6</kbd></label>
           <div class="flex gap-1">
-            <select class="form-control" name="discount_id" >
+            <select class="form-control" name="discount_id" id="discount_id">
               <option value="">No Discount</option>
               <?php foreach($discounts as $d):?><option value="<?=e($d['id'])?>" <?=$selDisc==$d['id']?'selected':''?>><?=e($d['name'])?> (<?=($d['type']??'')==='percent'?$d['value'].'%':money($d['value'])?>)</option><?php endforeach;?>
             </select>
-            <?php if($selDisc):?><a href="index.php?p=sales&clear_disc=1" class="btn btn-ghost btn-sm" style="white-space:nowrap">Clear</a><?php endif;?>
+            <?php if($selDisc):?><a href="index.php?p=sales&clear_disc=1" class="btn btn-ghost btn-sm pos-inline-btn">Clear</a><?php endif;?>
           </div>
           <?php if($discAmt>0):?><div class="form-hint" style="color:var(--green)">Discount applied: -<?=money($discAmt)?></div><?php endif;?>
         </div>
       </div>
-      <button type="submit" class="btn btn-success w-full">Add to Cart</button>
+      <div class="pos-add-actions">
+        <button type="submit" class="btn btn-primary pos-add-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Add to Cart
+        </button>
+      </div>
     </form>
   </div></div>
 </div>
 
 <!-- Cart -->
-<div style="position:sticky;top:60px">
+<div class="pos-cart-sticky">
 <div class="card"><div class="card-hdr"><div class="card-title">Cart</div>
-  <?php if(!empty($_SESSION['cart'])):?><form method="POST" action="index.php?p=cart_clear" style="display:inline"><?=csrfField()?><button type="submit" class="btn btn-ghost btn-sm" style="color:var(--red)" data-confirm="Clear cart?">Clear</button></form><?php endif;?>
+  <?php if(!empty($_SESSION['cart'])):?><form method="POST" action="index.php?p=cart_clear" style="display:inline"><?=csrfField()?><button type="submit" class="btn btn-danger btn-sm" data-confirm="Clear cart?">Clear</button></form><?php endif;?>
 </div>
 <?php if(empty($_SESSION['cart'])):?>
-  <div class="empty-state" style="padding:30px"><p>Cart is empty</p></div>
+  <div class="pos-empty-cart">
+    <div class="pos-empty-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+    </div>
+    <p class="pos-empty-title">Cart is empty</p>
+    <p class="pos-empty-sub">Select a medicine and batch on the left to add items.</p>
+  </div>
 <?php else:?>
   <?php foreach($_SESSION['cart'] as $i=>$item):?>
   <div class="cart-row">
     <div style="flex:1;min-width:0"><div class="cart-name truncate"><?=e($item['name'])?></div><div class="cart-sub">Batch <?=e($item['batch'])?> | Qty <?=$item['qty']?> <?=money($item['mrp']??0)?></div></div>
     <div class="fw-600 text-sm" style="white-space:nowrap"><?=money($item['price'])?></div>
-    <form method="POST" action="index.php?p=cart_remove" style="display:inline;margin-left:4px"><?=csrfField()?><input type="hidden" name="idx" value="<?=$i?>"><button type="submit" class="btn btn-danger btn-sm">Remove</button></form>
+    <form method="POST" action="index.php?p=cart_remove" style="display:inline;margin-left:4px"><?=csrfField()?><input type="hidden" name="idx" value="<?=$i?>"><button type="submit" class="btn btn-danger btn-sm" aria-label="Remove <?=e($item['name'])?>">Remove</button></form>
   </div>
   <?php endforeach;?>
   <div class="cart-tots">
@@ -122,7 +134,7 @@ adminHeader('New Sale / POS','sales');
     <form method="POST" action="index.php?p=finalize">
       <?=csrfField()?>
       <input type="hidden" name="discount_id" value="<?=$selDisc?>">
-      <div class="form-group"><label class="form-label">Payment Method</label>
+      <div class="form-group"><label class="form-label" for="payment_method">Payment Method <kbd style="font-size:.66rem">F8</kbd></label>
         <select class="form-control" name="payment_method" id="payment_method" onchange="togglePayment()">
           <option value="cash">Cash</option>
           <option value="upi">UPI</option>
@@ -132,16 +144,19 @@ adminHeader('New Sale / POS','sales');
         </select>
       </div>
       <div id="pay_upi" class="pay-detail" style="display:none">
-        <div class="form-group"><label class="form-label">UPI Reference Number</label><input class="form-control" type="text" name="upi_ref" placeholder="UPI transaction ID"></div>
+        <div class="form-group"><label class="form-label" for="upi_ref">UPI Reference Number</label><input class="form-control" type="text" name="upi_ref" id="upi_ref" placeholder="UPI transaction ID"></div>
       </div>
       <div id="pay_cheque" class="pay-detail" style="display:none">
         <div class="form-row-2">
-          <div class="form-group"><label class="form-label">Cheque Number</label><input class="form-control" type="text" name="cheque_no" placeholder="Cheque No."></div>
-          <div class="form-group"><label class="form-label">Bank Name</label><input class="form-control" type="text" name="cheque_bank" placeholder="Bank"></div>
+          <div class="form-group"><label class="form-label" for="cheque_no">Cheque Number</label><input class="form-control" type="text" name="cheque_no" id="cheque_no" placeholder="Cheque No."></div>
+          <div class="form-group"><label class="form-label" for="cheque_bank">Bank Name</label><input class="form-control" type="text" name="cheque_bank" id="cheque_bank" placeholder="Bank"></div>
         </div>
-        <div class="form-group"><label class="form-label">Cheque Date</label><input class="form-control" type="date" name="cheque_date"></div>
+        <div class="form-group"><label class="form-label" for="cheque_date">Cheque Date</label><input class="form-control" type="date" name="cheque_date" id="cheque_date"></div>
       </div>
-      <button type="submit" class="btn btn-primary btn-block btn-lg">Generate Invoice</button>
+      <div class="form-group"><label class="form-label" for="paid_amount">Amount Paid (leave blank for full; enter 0 or partial for Credit)</label>
+        <input class="form-control" type="number" step="0.01" min="0" name="paid_amount" id="paid_amount" placeholder="<?=number_format($finalTotal,2,'.','')?>">
+      </div>
+      <button type="submit" class="btn btn-primary btn-block pos-checkout-btn">Generate Invoice <kbd style="font-size:.66rem;margin-left:6px;opacity:.85">F9</kbd></button>
     </form>
   </div>
 <?php endif;?>
