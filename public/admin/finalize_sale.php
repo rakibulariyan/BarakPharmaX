@@ -29,7 +29,7 @@ $chequeDate = post('cheque_date', $cart[0]['cheque_date'] ?? '') ?: null;
 
 $discId  = postInt('discount_id') ?: (int)($_SESSION['cart_disc'] ?? 0);
 $discId  = $discId > 0 ? $discId : null;
-$discPct = max(0.0, min(100.0, (float)post('discount_pct', 0)));
+$discPct = 0.0; // Never accept arbitrary client-supplied discount percentages
 
 $saleId    = 0;
 $sub       = 0.0;
@@ -93,15 +93,19 @@ $runSale = function() use (
             throw new RuntimeException('Invalid MRP for ' . ($item['name'] ?? 'item') . '.');
         }
         $med     = $db->findOne('medicines', fn($m) => (int)$m['id'] === $mid);
+        if (!$med || ($med['status'] ?? 'active') !== 'active') {
+            throw new RuntimeException(($item['name'] ?? 'Item') . ' is inactive or unavailable for sale.');
+        }
         $gstPct  = (float)($med['gst_percent'] ?? 18);
         $inclAmt = round($mrp * $qty, 2);
         $baseAmt = round($inclAmt / (1 + $gstPct / 100), 2);
         $itemGst = round($inclAmt - $baseAmt, 2);
 
-        $item['mrp']     = $mrp;
-        $item['price']   = $inclAmt;
-        $item['gst_pct'] = $gstPct;
-        $item['gst_amt'] = $itemGst;
+        $item['mrp']         = $mrp;
+        $item['price']       = $inclAmt;
+        $item['gst_pct']     = $gstPct;
+        $item['gst_amt']     = $itemGst;
+        $item['expiry_date'] = $batchRows[$bid]['expiry_date'] ?? ($item['expiry_date'] ?? '');
 
         $inclTotal += $inclAmt;
         $sub       += $baseAmt;
@@ -129,8 +133,6 @@ $runSale = function() use (
         } else {
             $discId = null;
         }
-    } elseif ($discPct > 0) {
-        $discAmt = min($inclTotal, round($inclTotal * ($discPct / 100), 2));
     }
     $grand = max(0.0, round($inclTotal - $discAmt, 2));
     if ($rawPaid !== '' && is_numeric($rawPaid)) {

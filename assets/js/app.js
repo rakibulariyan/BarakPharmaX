@@ -67,46 +67,84 @@ function rebuildSearchSelect(sel) {
   if (window.buildSearchSelect) window.buildSearchSelect(sel);
 }
 
+var _batchReqId = 0;
+
 function loadBatches() {
   var med = document.getElementById('medicine_id');
   var bat = document.getElementById('batch_id');
-  var st = document.getElementById('stock_display');
-  var mr = document.getElementById('mrp_display');
+  var st  = document.getElementById('stock_display');
+  var mr  = document.getElementById('mrp_display');
+  var ex  = document.getElementById('expiry_display');
+  var bn  = document.getElementById('batch_display');
+  var ew  = document.getElementById('exp_warn_badge');
   if (!med || !bat) return;
-  bat.innerHTML = '<option value="">Loading\u2026</option>';
-  if (st) st.textContent = '\u2014';
-  if (mr) mr.textContent = '\u2014';
+  if (ew) ew.style.display = 'none';
   if (!med.value) {
     bat.innerHTML = '<option value="">Select medicine first</option>';
+    if (st) st.textContent = '\u2014';
+    if (mr) mr.textContent = '\u2014';
+    if (ex) ex.textContent = '\u2014';
+    if (bn) bn.textContent = '\u2014';
     rebuildSearchSelect(bat);
+    updateBatchInfo();
     return;
   }
+  bat.innerHTML = '<option value="">Loading batches\u2026</option>';
+  if (st) st.textContent = 'Loading\u2026';
+  if (mr) mr.textContent = 'Loading\u2026';
+  if (ex) ex.textContent = 'Loading\u2026';
+  if (bn) bn.textContent = 'Loading\u2026';
   rebuildSearchSelect(bat);
+
+  var reqId = ++_batchReqId;
   fetch('index.php?p=get_batches&mid=' + encodeURIComponent(med.value))
-    .then(function (r) { return r.text(); })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
     .then(function (h) {
+      if (reqId !== _batchReqId) return;
       bat.innerHTML = h;
-      updateBatchInfo();
       rebuildSearchSelect(bat);
+      updateBatchInfo();
     })
     .catch(function () {
-      bat.innerHTML = '<option value="">Error loading batches</option>';
+      if (reqId !== _batchReqId) return;
+      bat.innerHTML = '<option value="" disabled selected>Error loading batches</option>';
+      if (st) st.textContent = 'Error';
+      if (mr) mr.textContent = 'Error';
+      if (ex) ex.textContent = 'Error';
+      if (bn) bn.textContent = 'Error';
       rebuildSearchSelect(bat);
+      updateBatchInfo();
     });
 }
 
 function updateBatchInfo() {
   var bat = document.getElementById('batch_id');
-  var st = document.getElementById('stock_display');
-  var mr = document.getElementById('mrp_display');
+  var st  = document.getElementById('stock_display');
+  var mr  = document.getElementById('mrp_display');
+  var ex  = document.getElementById('expiry_display');
+  var bn  = document.getElementById('batch_display');
+  var ew  = document.getElementById('exp_warn_badge');
   var qty = document.getElementById('qty');
+  var addBtn = document.getElementById('addCartBtn');
   if (!bat) return;
   var opt = bat.options[bat.selectedIndex];
-  var s = opt && opt.dataset ? opt.dataset.stock : '';
-  var m = opt && opt.dataset ? opt.dataset.mrp : '';
+  var valid = opt && opt.value && !opt.disabled;
+  var s = valid && opt.dataset ? opt.dataset.stock : '';
+  var m = valid && opt.dataset ? opt.dataset.mrp : '';
+  var e = valid && opt.dataset ? opt.dataset.expiry : '';
+  var b = valid && opt.dataset ? opt.dataset.batch : '';
+  var soon = valid && opt.dataset && opt.dataset.expiringSoon === '1';
+
   if (st) st.textContent = s || '\u2014';
   if (mr) mr.textContent = m ? '\u20b9' + parseFloat(m).toFixed(2) : '\u2014';
-  if (qty && s) qty.max = s;
+  if (ex) ex.textContent = e || '\u2014';
+  if (bn) bn.textContent = b || '\u2014';
+  if (ew) ew.style.display = soon ? 'inline-block' : 'none';
+  if (qty) {
+    if (s) { qty.max = s; if (parseInt(qty.value, 10) > parseInt(s, 10)) qty.value = s; }
+    else { qty.removeAttribute('max'); }
+  }
+  if (addBtn) addBtn.disabled = !valid;
 }
 
 /* ── Sidebar (global so onclick attributes can call these) ── */
@@ -275,7 +313,20 @@ document.addEventListener('DOMContentLoaded', function () {
     input.type = 'text';
     input.className = 'srch-sel-input';
     input.placeholder = 'Search...'; input.autocomplete = 'off';
-    inputWrap.appendChild(input); panel.appendChild(inputWrap);
+    var clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'srch-sel-clear';
+    clearBtn.setAttribute('aria-label', 'Clear search');
+    clearBtn.innerHTML = '&#x2715;';
+    clearBtn.style.display = 'none';
+    clearBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      input.value = '';
+      clearBtn.style.display = 'none';
+      renderOpts('');
+      input.focus();
+    });
+    inputWrap.appendChild(input); inputWrap.appendChild(clearBtn); panel.appendChild(inputWrap);
     var list = document.createElement('div');
     list.className = 'srch-sel-list';
     list.setAttribute('role', 'listbox');
@@ -339,19 +390,34 @@ document.addEventListener('DOMContentLoaded', function () {
       }
     }
 
+    function appendHighlighted(el, text, q) {
+      if (!q) { el.textContent = text; return; }
+      var lower = text.toLowerCase();
+      var idx = lower.indexOf(q);
+      if (idx === -1) { el.textContent = text; return; }
+      if (idx > 0) el.appendChild(document.createTextNode(text.slice(0, idx)));
+      var mark = document.createElement('mark');
+      mark.className = 'srch-hl';
+      mark.textContent = text.slice(idx, idx + q.length);
+      el.appendChild(mark);
+      if (idx + q.length < text.length) el.appendChild(document.createTextNode(text.slice(idx + q.length)));
+    }
+
     function renderOpts(filter) {
       list.innerHTML = '';
       activeIdx = -1;
-      var q = (filter || '').toLowerCase();
+      var q = (filter || '').trim().toLowerCase();
+      clearBtn.style.display = q ? 'inline-flex' : 'none';
       var shown = 0;
       opts = Array.from(sel.options);
       opts.forEach(function (o) {
         if (!o.value && !o.text.trim()) return;
-        if (q && o.text.toLowerCase().indexOf(q) === -1) return;
+        var hay = ((o.dataset && o.dataset.search ? o.dataset.search + ' ' : '') + o.text).toLowerCase();
+        if (q && hay.indexOf(q) === -1) return;
         var item = document.createElement('div');
         item.className = 'srch-sel-opt';
         item.setAttribute('role', 'option');
-        item.textContent = o.text;
+        appendHighlighted(item, o.text, q);
         item._optRef = o;
         if (o.disabled) {
           item.classList.add('disabled');

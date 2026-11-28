@@ -85,6 +85,7 @@ $routes = [
     'sw_update'   => 'admin/software_update',
     // Cart
     'cart_add'    => 'admin/cart_add',
+    'cart_update' => 'admin/cart_update',
     'cart_remove' => 'admin/cart_remove',
     'cart_clear'  => 'admin/cart_clear',
     'cart_setcust'=> 'admin/cart_setcust',

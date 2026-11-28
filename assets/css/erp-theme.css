@@ -1653,6 +1653,74 @@ html, body {
   min-width: 180px;
 }
 
+/* ── Searchable Select Clear & Match Highlight + POS Info/Qty ── */
+.srch-sel-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.srch-sel-input {
+  padding-right: 28px;
+}
+.srch-sel-clear {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--g5);
+  font-size: 11px;
+  border-radius: 50%;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+.srch-sel-clear:hover {
+  background: var(--g2);
+  color: var(--g8);
+}
+mark.srch-hl {
+  background: rgba(22, 136, 212, 0.2);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 2px;
+}
+.pos-batch-info {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--g1);
+  border: 1px solid var(--g3);
+  border-radius: var(--rl);
+  margin-bottom: 12px;
+  font-size: 0.8rem;
+}
+[data-theme="dark"] .pos-batch-info {
+  background: var(--erp-surface-elev);
+  border-color: var(--erp-border);
+}
+.pos-qty-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pos-qty-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  font-weight: 700;
+}
+@media (max-width: 768px) {
+  .pos-batch-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ── Responsive Topbar (768px, 390px, 360px) ── */
 @media (max-width: 768px) {
   .erp-store-pill,
