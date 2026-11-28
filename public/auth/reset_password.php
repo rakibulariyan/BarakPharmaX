@@ -58,62 +58,98 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $valid) {
 
 $cfg   = getSettings();
 $store = storeName();
+$showStoreSub = $store !== '' && strcasecmp($store, APP_NAME) !== 0;
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reset Password &mdash; <?= e($store) ?></title>
+<title>Reset Password &mdash; <?= e(APP_NAME) ?></title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);}catch(e){}})();</script>
 <link rel="stylesheet" href="<?= assetUrl('assets/css/app.css') ?>">
 <link rel="stylesheet" href="<?= assetUrl('assets/css/erp-theme.css') ?>">
 </head>
-<body>
-<div class="auth-page">
-<div class="auth-card" style="max-width:420px">
-  <div class="auth-logo">
-    <div class="auth-logo-icon" style="background:<?= e($meta['color']) ?>">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-    </div>
-    <div class="auth-logo-text">
-      <h1><?= e($store) ?></h1>
-      <p><?= e($meta['title']) ?></p>
-    </div>
-  </div>
-
-  <?php if (!$valid): ?>
-    <h2 class="auth-h2">Link Invalid or Expired</h2>
-    <p class="auth-sub">This password reset link is invalid, has already been used, or has expired.</p>
-    <a href="index.php?p=forgot_password&portal=<?= e($portal) ?>" class="btn btn-primary btn-block btn-lg" style="background:<?= e($meta['color']) ?>;border:none">Request New Reset Link</a>
-    <a href="index.php?p=<?= e($meta['login']) ?>" class="btn btn-ghost btn-block" style="margin-top:10px">Back to Sign In</a>
-  <?php else: ?>
-    <h2 class="auth-h2">Set New Password</h2>
-    <p class="auth-sub">Choose a strong password for <strong><?= e($reset['email']) ?></strong>.</p>
-
-    <?php if ($error): ?>
-    <div class="alert alert-danger"><span class="alert-body"><?= e($error) ?></span></div>
-    <?php endif; ?>
-
-    <form method="POST" novalidate>
-      <?= csrfField() ?>
-      <input type="hidden" name="token" value="<?= e($token) ?>">
-      <div class="form-group">
-        <label class="form-label">New Password</label>
-        <input class="form-control" type="password" name="password" required autofocus minlength="6" placeholder="Min 6 characters" autocomplete="new-password">
+<body class="auth-split-body">
+<div class="auth-split">
+  <aside class="auth-brand-panel" aria-label="Password Reset Overview">
+    <div class="auth-brand-inner">
+      <div class="auth-prod-brand">
+        <div class="auth-prod-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        </div>
+        <div>
+          <div class="auth-prod-name"><?= e(APP_NAME) ?></div>
+          <div class="auth-prod-tag">Pharmacy Management System</div>
+        </div>
       </div>
-      <div class="form-group" style="margin-bottom:18px">
-        <label class="form-label">Confirm Password</label>
-        <input class="form-control" type="password" name="confirm" required minlength="6" placeholder="Re-enter password" autocomplete="new-password">
-      </div>
-      <button type="submit" class="btn btn-block btn-lg" style="background:<?= e($meta['color']) ?>;color:#fff;border:none;border-radius:var(--r);padding:10px;font-size:.9rem;font-weight:600;cursor:pointer">Update Password</button>
-    </form>
-  <?php endif; ?>
 
-  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong></div>
+      <div class="auth-hero-copy">
+        <h1 class="auth-hero-h1">Set a Strong New Password.</h1>
+        <p class="auth-hero-desc">Choose a unique password with at least 6 characters to secure your BarakMediQ account.</p>
+      </div>
+
+      <div class="auth-brand-foot">
+        <span><?= e(APP_NAME) ?> Enterprise ERP</span>
+        <span>&bull;</span>
+        <span><?= e($meta['title']) ?></span>
+      </div>
+    </div>
+  </aside>
+
+  <main class="auth-form-panel">
+    <div class="auth-mobile-bar">
+      <div class="auth-prod-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      </div>
+      <div>
+        <div class="auth-mobile-name"><?= e(APP_NAME) ?></div>
+        <div class="auth-mobile-tag"><?= e($meta['title']) ?></div>
+      </div>
+    </div>
+
+    <div class="auth-form-box">
+      <div class="auth-store-ctx">
+        <span class="auth-store-pill"><?= e($meta['title']) ?></span>
+        <?php if ($showStoreSub): ?>
+          <span class="auth-store-pill"><?= e($store) ?></span>
+        <?php endif; ?>
+      </div>
+
+      <?php if (!$valid): ?>
+        <h2 class="auth-welcome-h2">Link invalid or expired</h2>
+        <p class="auth-welcome-sub">This password reset link is invalid, has already been used, or has expired.</p>
+        <a href="index.php?p=forgot_password&amp;portal=<?= e($portal) ?>" class="auth-submit-btn" style="text-decoration:none">Request New Reset Link</a>
+        <div class="auth-portal-sep"><span>Or</span></div>
+        <a href="index.php?p=<?= e($meta['login']) ?>" class="auth-portal-btn" style="width:100%">Back to Sign In</a>
+      <?php else: ?>
+        <h2 class="auth-welcome-h2">Set new password</h2>
+        <p class="auth-welcome-sub">Choose a strong password for <strong><?= e($reset['email']) ?></strong>.</p>
+
+        <?php if ($error): ?>
+          <div class="alert alert-danger" role="alert" aria-live="assertive"><span class="alert-body"><?= e($error) ?></span></div>
+        <?php endif; ?>
+
+        <form method="POST" novalidate>
+          <?= csrfField() ?>
+          <input type="hidden" name="token" value="<?= e($token) ?>">
+          <div class="auth-field">
+            <label class="auth-lbl" for="newPw">New Password</label>
+            <input class="auth-inp" type="password" id="newPw" name="password" required aria-required="true" autofocus minlength="6" placeholder="Min 6 characters" autocomplete="new-password">
+          </div>
+          <div class="auth-field">
+            <label class="auth-lbl" for="confPw">Confirm Password</label>
+            <input class="auth-inp" type="password" id="confPw" name="confirm" required aria-required="true" minlength="6" placeholder="Re-enter password" autocomplete="new-password">
+          </div>
+          <button type="submit" class="auth-submit-btn">Update Password</button>
+        </form>
+      <?php endif; ?>
+
+      <footer class="auth-split-footer">
+        Powered by <strong><?= e(APP_NAME) ?></strong> &copy; <?= date('Y') ?>
+      </footer>
+    </div>
+  </main>
 </div>
-</div>
-<script src="<?= assetUrl('assets/js/app.js') ?>"></script>
 </body>
 </html>
