@@ -46,6 +46,39 @@ function daysLeft(string $exp): int { return $exp ? (int)ceil((strtotime($exp) -
 function invNo(int $id): string { return 'DRX-' . date('Y') . '-' . str_pad($id, 5, '0', STR_PAD_LEFT); }
 function poNo(int $id): string  { return 'PO-' . str_pad($id, 5, '0', STR_PAD_LEFT); }
 
+/**
+ * Build unambiguous display label for a medicine variant, e.g. "Paracetamol 500 mg Tablet".
+ */
+function medVariantLabel(array $m): string {
+    $name = trim((string)($m['name'] ?? ''));
+    $str  = trim((string)($m['strength'] ?? ''));
+    $form = trim((string)($m['dosage_form'] ?? ''));
+    $parts = [$name];
+    if ($str !== '' && stripos($name, str_replace(' ', '', $str)) === false && stripos($name, $str) === false) {
+        $parts[] = $str;
+    }
+    if ($form !== '' && stripos($name, $form) === false) {
+        $parts[] = $form;
+    }
+    return implode(' ', array_filter($parts));
+}
+
+/**
+ * Build full multi-field search string for POS & Purchase variant dropdowns.
+ */
+function medVariantSearchText(array $m): string {
+    return trim(implode(' ', array_filter([
+        $m['name'] ?? '',
+        $m['generic_name'] ?? '',
+        $m['composition'] ?? '',
+        $m['strength'] ?? '',
+        $m['dosage_form'] ?? '',
+        $m['company'] ?? '',
+        $m['barcode'] ?? '',
+        $m['sku'] ?? '',
+    ])));
+}
+
 function expiryChip(string $exp): string {
     if (!$exp) return '<span class="chip chip-gray">&mdash;</span>';
     $d = daysLeft($exp);
@@ -199,6 +232,44 @@ function requireCustomer(): void { startSession(); if (empty($_SESSION['cust_id'
 function isAdmin(): bool  { return ($_SESSION['admin_role'] ?? '') === 'admin'; }
 function isStaff(): bool  { return ($_SESSION['admin_role'] ?? '') === 'staff'; }
 
+define('EXPENSE_PERMISSIONS', [
+    'expenses.view'              => 'View Expenses & Reports',
+    'expenses.create'            => 'Create Expenses',
+    'expenses.edit'              => 'Edit Draft/Pending Expenses',
+    'expenses.delete'            => 'Cancel / Reverse Expenses',
+    'expenses.approve'           => 'Approve / Reject Expenses',
+    'expenses.record_payment'    => 'Record Expense Payments',
+    'expenses.export'            => 'Export Expense Reports',
+    'expenses.manage_categories' => 'Manage Expense Categories',
+    'expenses.manage_recurring'  => 'Manage Recurring Expenses',
+]);
+
+function getUserPermissions(): array {
+    startSession();
+    if (isAdmin()) return array_keys(EXPENSE_PERMISSIONS);
+    global $db;
+    $uid = (int)($_SESSION['admin_id'] ?? 0);
+    if ($uid <= 0) return [];
+    $u = $db->findOne('users', fn($r) => (int)($r['id'] ?? 0) === $uid);
+    if (!$u || empty($u['permissions'])) return [];
+    $decoded = json_decode((string)$u['permissions'], true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function hasExpensePerm(string $perm): bool {
+    if (isAdmin()) return true;
+    return in_array($perm, getUserPermissions(), true);
+}
+
+function requireExpensePerm(string $perm): void {
+    requireStaff();
+    if (!hasExpensePerm($perm)) {
+        setFlash('danger', 'Access denied: missing permission (' . $perm . ').');
+        header('Location: index.php?p=dashboard');
+        exit;
+    }
+}
+
 /* ── Secure token ── */
 function secureToken(): string { return bin2hex(random_bytes(32)); }
 
@@ -296,7 +367,12 @@ function baseUrl(): string {
     $base   = rtrim($dir === '.' ? '' : $dir, '/');
     return $base;
 }
-function assetUrl(string $path): string { return baseUrl() . '/' . ltrim($path, '/'); }
+function assetUrl(string $path): string {
+    $clean = ltrim($path, '/');
+    $full  = ROOT . '/' . $clean;
+    $ver   = is_file($full) ? ('?v=' . filemtime($full)) : '';
+    return baseUrl() . '/' . $clean . $ver;
+}
 function url(string $p, array $q = []): string {
     $base = baseUrl() . '/index.php?p=' . urlencode($p);
     foreach ($q as $k => $v) $base .= '&' . urlencode((string)$k) . '=' . urlencode((string)$v);

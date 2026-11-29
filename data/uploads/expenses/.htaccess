@@ -1,0 +1,13 @@
+# Deny direct web access and script execution in private expense receipts directory
+Options -Indexes -ExecCGI
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Deny from all
+</IfModule>
+<FilesMatch "\.(php|phtml|php3|php4|php5|phar|pl|py|cgi|sh|exe)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+</FilesMatch>

@@ -1759,3 +1759,259 @@ mark.srch-hl {
     display: none;
   }
 }
+
+/* ── Date-Wise Dashboard Filter & Analytics ── */
+.dash-filter-bar {
+  background: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dash-filter-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dash-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dash-preset-btn {
+  appearance: none;
+  border: 1px solid var(--erp-border);
+  background: var(--erp-surface-elev);
+  color: var(--erp-text-sec);
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.dash-preset-btn:hover {
+  color: var(--erp-text);
+  border-color: var(--erp-accent);
+}
+.dash-preset-btn.active {
+  background: var(--erp-accent);
+  color: #ffffff;
+  border-color: var(--erp-accent);
+}
+.dash-range-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--erp-text-sec);
+  flex-wrap: wrap;
+}
+.dash-range-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(22, 136, 212, 0.1);
+  color: var(--erp-accent);
+  font-weight: 600;
+  font-size: 0.74rem;
+}
+.dash-custom-box {
+  display: none;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--erp-border);
+}
+.dash-custom-box.open {
+  display: flex;
+}
+.dash-custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dash-custom-field label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--erp-text-sec);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.dash-custom-field input[type="date"] {
+  height: 34px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--erp-border);
+  background: var(--erp-surface-elev);
+  color: var(--erp-text);
+}
+.dash-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-left: 6px;
+}
+.dash-delta.up {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+}
+.dash-delta.down {
+  background: rgba(220, 38, 38, 0.14);
+  color: #ef4444;
+}
+.dash-delta.flat {
+  background: rgba(100, 116, 139, 0.14);
+  color: var(--erp-text-sec);
+}
+[data-theme="dark"] .dash-delta.up {
+  color: #4ade80;
+}
+[data-theme="dark"] .dash-delta.down {
+  color: #f87171;
+}
+.dash-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.dash-mini-stat {
+  background: var(--erp-surface-elev);
+  border: 1px solid var(--erp-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.dash-mini-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--erp-text-sec);
+  margin-bottom: 4px;
+}
+.dash-mini-val {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--erp-text);
+}
+.dash-mini-sub {
+  font-size: 0.7rem;
+  color: var(--erp-text-sec);
+  margin-top: 2px;
+}
+.dash-pay-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dash-pay-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dash-pay-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--erp-text);
+}
+.dash-scope-loading {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+/* ── Compact Dashboard Custom Date Popover ── */
+.dash-page-hdr {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.dash-page-hdr .page-actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.dash-date-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.dash-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  max-width: 240px;
+}
+.dash-date-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 992px) {
+  .dash-page-hdr {
+    flex-wrap: wrap;
+  }
+  .dash-page-hdr .page-actions {
+    flex-wrap: wrap;
+  }
+}
+.dash-date-popover {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 280px;
+  background: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(6, 20, 38, 0.18);
+  padding: 12px 14px;
+  z-index: 350;
+}
+.dash-date-popover.open {
+  display: block;
+}
+.dash-date-popover .form-group {
+  margin-bottom: 10px;
+}
+.dash-date-popover .form-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+@media (max-width: 576px) {
+  .dash-date-popover {
+    left: 0;
+    right: auto;
+    width: min(290px, calc(100vw - 32px));
+  }
+}
+@media (max-width: 992px) {
+  .dash-mini-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 576px) {
+  .dash-mini-grid {
+    grid-template-columns: 1fr;
+  }
+  .dash-presets {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 4px;
+  }
+}

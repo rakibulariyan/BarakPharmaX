@@ -79,8 +79,10 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='receive_po'){
                     $db->update('batches', fn($b) => (int)$b['id'] === (int)$existBatch['id'], [
                         'quantity'       => $newQty,
                         'mrp'            => $mrp,
+                        'selling_price'  => $mrp,
                         'purchase_price' => $pp,
                         'expiry_date'    => $exp,
+                        'po_id'          => $pid,
                         'updated_at'     => date('Y-m-d H:i:s'),
                     ]);
                     $db->insert('stock_adjustments',['batch_id'=>(int)$existBatch['id'],'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBeforeEx,'new_qty'=>$totalAfterEx,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
@@ -92,10 +94,12 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='receive_po'){
                         'batch_no'       => $bno,
                         'quantity'       => $qty,
                         'mrp'            => $mrp,
+                        'selling_price'  => $mrp,
                         'purchase_price' => $pp,
                         'expiry_date'    => $exp,
                         'mfg_date'       => $mfg ?: null,
                         'supplier_id'    => $po['supplier_id'] ?? null,
+                        'po_id'          => $pid,
                         'created_at'     => date('Y-m-d H:i:s'),
                     ]);
                     $db->insert('stock_adjustments',['batch_id'=>$batId,'medicine_id'=>$medId,'type'=>'add','quantity'=>$qty,'reason'=>'PO Received: '.poNo($pid),'old_qty'=>$totalBefore,'new_qty'=>$totalAfterNew,'user_id'=>$_SESSION['admin_id']??0,'created_at'=>date('Y-m-d H:i:s')]);
@@ -220,7 +224,7 @@ foreach($db->table('po_items') as $poi){
     $poMedsMap[$pid2][]=$medName.' (×'.(int)($poi['quantity']??0).')';
 }
 
-$medOptHtml=''; foreach($medicines as $m) $medOptHtml.='<option value="'.e($m['id']).'">'.e($m['name']).'</option>';
+$medOptHtml=''; foreach($medicines as $m) $medOptHtml.='<option value="'.e($m['id']).'">'.e(medVariantLabel($m)).'</option>';
 
 // Receive modal state
 $receivePOId=getInt('receive_modal')?:($_SESSION['receive_po_id']??0);

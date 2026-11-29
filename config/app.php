@@ -34,7 +34,7 @@ if (!defined('STAFF_ALLOWED_PAGES')) define('STAFF_ALLOWED_PAGES', [
     'customers','invoice','view_inv','cart_add','cart_remove',
     'cart_clear','cart_setcust','finalize','get_batches',
     'expiry','returns','patient_messages','cust_messages',
-    'purchase','view_po',
+    'purchase','view_po','expenses','expense_receipt',
 ]);
 
 ini_set('display_errors', 0);   // Never expose raw errors to browser

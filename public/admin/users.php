@@ -36,7 +36,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Email already in use.';
 
         if (empty($errors)) {
-            $d = ['name'=>$name,'username'=>$uname,'email'=>$email,'role'=>$role];
+            $rawPerms = $_POST['perms'] ?? [];
+            $validPerms = array_values(array_intersect(is_array($rawPerms) ? $rawPerms : [], array_keys(EXPENSE_PERMISSIONS)));
+            $d = ['name'=>$name,'username'=>$uname,'email'=>$email,'role'=>$role,'permissions'=>json_encode($validPerms)];
             if ($pw) $d['password'] = password_hash($pw, PASSWORD_BCRYPT);
             if ($act === 'edit_staff' && $id) {
                 $d['updated_at'] = date('Y-m-d H:i:s');
@@ -355,6 +357,24 @@ adminHeader('Users & Accounts', 'users');
     </div>
     <div class="form-group"><label class="form-label">Password <?=$editStaff?'(leave blank to keep)':'<span class="req">*</span>'?></label>
       <input class="form-control" type="password" name="password" placeholder="<?=$editStaff?'Leave blank to keep current':'Min 6 characters'?>" <?=$editStaff?'':'required'?>>
+    </div>
+    <?php
+      $curPerms = [];
+      if (!empty($editStaff['permissions'])) {
+          $dec = json_decode((string)$editStaff['permissions'], true);
+          if (is_array($dec)) $curPerms = $dec;
+      }
+    ?>
+    <div class="form-group">
+      <label class="form-label">Operating Expense Permissions (Staff)</label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border:1px solid var(--g3);border-radius:8px;font-size:.8rem">
+        <?php foreach (EXPENSE_PERMISSIONS as $pk => $pl): ?>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" name="perms[]" value="<?= e($pk) ?>" <?= in_array($pk, $curPerms, true) ? 'checked' : '' ?>>
+            <span><?= e($pl) ?></span>
+          </label>
+        <?php endforeach; ?>
+      </div>
     </div>
     <?php if(!$editStaff):?><div class="alert alert-info"><span class="alert-body"><strong>Staff</strong> can access: Sales, Batches, Medicines, Customers, Expiry &amp; Returns.<br><strong>Admin</strong> has full access to all sections.</span></div><?php endif;?>
   </div>

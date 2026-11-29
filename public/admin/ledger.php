@@ -44,6 +44,26 @@ function buildLedgerEntries($db, $fd, $td, $ftype): array {
             foreach ($rows->fetchAll() as $r)
                 $entries[] = ['date'=>$r['rdate'],'type'=>'return','ref'=>'RET-'.str_pad($r['id'],4,'0',STR_PAD_LEFT),'party'=>$r['cname'],'debit'=>(float)$r['refund_amount'],'credit'=>0,'note'=>'Return: '.($r['reason']??'')];
         }
+        if ($ftype === 'all' || $ftype === 'expense') {
+            $rows = $pdo->prepare("SELECT ele.entry_date, ele.reference_no, ele.account_name, ele.debit, ele.credit, ele.note,
+                COALESCE(e.payee_name,'Operating Expense') pname
+                FROM expense_ledger_entries ele
+                LEFT JOIN expenses e ON e.id = ele.expense_id
+                WHERE ele.entry_date BETWEEN ? AND ?
+                ORDER BY ele.entry_date DESC, ele.id DESC");
+            $rows->execute($dateVals);
+            foreach ($rows->fetchAll() as $ex) {
+                $entries[] = [
+                    'date'   => $ex['entry_date'],
+                    'type'   => 'expense',
+                    'ref'    => $ex['reference_no'],
+                    'party'  => ($ex['pname'] ?: 'Operating Expense') . ' (' . $ex['account_name'] . ')',
+                    'debit'  => (float)$ex['debit'],
+                    'credit' => (float)$ex['credit'],
+                    'note'   => (string)($ex['note'] ?? ''),
+                ];
+            }
+        }
     } else {
         // JSON fallback — PHP aggregation
         $custMap=[]; foreach($db->table('customers') as $c_) $custMap[$c_['id']]=$c_;
@@ -116,7 +136,7 @@ adminHeader('Ledger','ledger');
 <div class="card mb-2"><div class="card-body" style="padding:10px 16px">
   <form method="GET" class="flex gap-2 flex-wrap items-end">
     <input type="hidden" name="p" value="ledger">
-    <div><label class="form-label" style="font-size:.7rem">Type</label><select class="form-control" name="type" style="border-radius:6px"><option value="all" <?=$ftype==='all'?'selected':''?>>All</option><option value="sale" <?=$ftype==='sale'?'selected':''?>>Sales</option><option value="purchase" <?=$ftype==='purchase'?'selected':''?>>Purchases</option><option value="return" <?=$ftype==='return'?'selected':''?>>Returns</option></select></div>
+    <div><label class="form-label" style="font-size:.7rem">Type</label><select class="form-control" name="type" style="border-radius:6px"><option value="all" <?=$ftype==='all'?'selected':''?>>All</option><option value="sale" <?=$ftype==='sale'?'selected':''?>>Sales</option><option value="purchase" <?=$ftype==='purchase'?'selected':''?>>Purchases</option><option value="return" <?=$ftype==='return'?'selected':''?>>Returns</option><option value="expense" <?=$ftype==='expense'?'selected':''?>>Operating Expenses</option></select></div>
     <div><label class="form-label" style="font-size:.7rem">From</label><input class="form-control" type="date" name="fd" value="<?=e($fd)?>" style="border-radius:6px;padding:6px 10px"></div>
     <div><label class="form-label" style="font-size:.7rem">To</label><input class="form-control" type="date" name="td" value="<?=e($td)?>" style="border-radius:6px;padding:6px 10px"></div>
     <button type="submit" class="btn btn-primary btn-sm">Filter</button><a href="index.php?p=ledger" class="btn btn-ghost btn-sm">Reset</a>
@@ -133,7 +153,7 @@ adminHeader('Ledger','ledger');
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Date</th><th>Reference</th><th>Type</th><th>Party</th><th>Note</th><th class="tr">Debit</th><th class="tr">Credit</th></tr></thead>
     <tbody>
-    <?php $chips=['sale'=>'chip-green','purchase'=>'chip-orange','return'=>'chip-red']; foreach($pag['items'] as $e):?>
+    <?php $chips=['sale'=>'chip-green','purchase'=>'chip-orange','return'=>'chip-red','expense'=>'chip-blue']; foreach($pag['items'] as $e):?>
     <tr>
       <td class="text-sm"><?=dateF($e['date'])?></td>
       <td><span class="chip chip-blue"><?=e($e['ref'])?></span></td>

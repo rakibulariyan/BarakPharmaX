@@ -5,122 +5,160 @@
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT . '/config/app.php';
+require_once ROOT . '/helpers/dashboard_analytics.php';
 require_once ROOT . '/views/layout_admin.php';
 requireStaff();
 
 // Send daily stock alert email (once per day)
-if (($_SESSION['admin_role']??'') === 'admin') { sendStockAlertEmails(); }
+if (($_SESSION['admin_role'] ?? '') === 'admin') { sendStockAlertEmails(); }
 
 $cfg       = getSettings();
 $expDays   = max(1, (int)($cfg['expiry_days'] ?? EXPIRY_DAYS));
+$lowQtyCfg = max(1, (int)($cfg['low_qty'] ?? LOW_QTY));
 $today     = date('Y-m-d');
 $thisMonth = date('Y-m');
 $warnD     = date('Y-m-d', strtotime('+' . $expDays . ' days'));
 
-$allSales    = $db->table('sales');
-$todaySales  = array_filter($allSales, fn($s) => ($s['sale_date']??'') === $today);
-$monthSales  = array_filter($allSales, fn($s) => strpos($s['sale_date']??'', $thisMonth) === 0);
-$allReturns   = $db->table('returns');
-$returnedToday= array_filter($allReturns, fn($r) => substr($r['created_at']??'',0,10) === $today && ($r['status']??'') === 'processed');
-$returnedMonth= array_filter($allReturns, fn($r) => strpos($r['created_at']??'',$thisMonth)===0 && ($r['status']??'') === 'processed');
+// ── 1. Compact Date Range Parsing (Default: Today) ──────────────────────────
+$hasCustom = (isset($_GET['start_date']) && isset($_GET['end_date']) && ($_GET['preset'] ?? '') === 'custom');
+$rangeInput = $hasCustom ? $_GET : ['preset' => 'today'];
+$range = parseDashboardDateRange($rangeInput, 'today');
+$activeBadgeText = ($range['preset'] === 'custom')
+    ? 'Custom: ' . date('d M', strtotime($range['start'])) . ' – ' . date('d M', strtotime($range['end']))
+    : 'Today';
 
-$totalRetRefund= (float)array_sum(array_column(array_filter($allReturns,fn($r)=>in_array($r['status']??'',['processed'])),'refund_amount'));
-$todayRetRefund= (float)array_sum(array_column(array_values($returnedToday),'refund_amount'));
-$monthRetRefund= (float)array_sum(array_column(array_values($returnedMonth),'refund_amount'));
+$periodData = getDashboardPeriodData($db, $range, 1, 8);
 
-$allBatches = $db->table('batches');
-$allPOs     = $db->table('purchase_orders');
-$lowQtyCfg  = max(1, (int)($cfg['low_qty'] ?? LOW_QTY));
+// ── 2. AJAX JSON endpoint for Apply / Reset without full-page reload ────────
+if (($_GET['ajax'] ?? '') === '1') {
+    header('Content-Type: application/json; charset=utf-8');
+    $plain = fn(string $html): string => html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $fin   = $periodData['financial'];
+    $ss    = $periodData['sales_summary'];
+    $rs    = $periodData['recent_sales'];
+    $tops  = $periodData['top_medicines'];
+    $maxU  = !empty($tops) ? max(1, max(array_map(fn($x) => (int)$x['units_sold'], $tops))) : 1;
 
-$totalPOExpense= (float)array_sum(array_column(array_filter($allPOs, fn($p)=>($p['status']??'')==='received'), 'total'));
+    $topOut = [];
+    foreach ($tops as $tm) {
+        $u = (int)$tm['units_sold'];
+        $topOut[] = ['name' => (string)$tm['med_name'], 'units' => $u, 'pct' => round($u / $maxU * 100)];
+    }
 
-$totalRev    = max(0,(float)array_sum(array_column($allSales,'grand_total')) - $totalRetRefund);
-$todayRev    = max(0,(float)array_sum(array_column(array_values($todaySales),'grand_total')) - $todayRetRefund);
-$monthRev    = max(0,(float)array_sum(array_column(array_values($monthSales),'grand_total')) - $monthRetRefund);
+    $recentOut = [];
+    foreach ($rs['rows'] as $s) {
+        $sid   = (int)$s['id'];
+        $grand = (float)($s['grand_total'] ?? (($s['total_amount'] ?? 0) + ($s['gst_amount'] ?? 0)));
+        $pSt   = strtolower((string)($s['payment_status'] ?? 'paid'));
+        $recentOut[] = [
+            'id'             => $sid,
+            'inv_no'         => invNo($sid),
+            'sale_date_fmt'  => $plain(dateF((string)($s['sale_date'] ?? ''))),
+            'customer_name'  => (string)($s['customer_name'] ?? 'Walk-in'),
+            'item_count'     => (int)($s['item_count'] ?? 0),
+            'payment_method' => ucfirst((string)($s['payment_method'] ?? 'cash')),
+            'payment_status' => strtoupper($pSt),
+            'status_chip'    => $pSt === 'paid' ? 'chip-green' : ($pSt === 'partial' ? 'chip-orange' : 'chip-red'),
+            'grand_fmt'      => $plain(money($grand)),
+        ];
+    }
 
-// COGS-based Gross Profit (using sales_items.purchase_price, falling back to batch purchase_price)
-$batchCostMap = [];
-foreach ($allBatches as $bx) $batchCostMap[(int)$bx['id']] = (float)($bx['purchase_price'] ?? 0);
-$allSaleItemsDash = $db->table('sales_items');
-$totalCOGS = 0.0;
-foreach ($allSaleItemsDash as $si_) {
-    $pp_ = (float)($si_['purchase_price'] ?? 0);
-    if ($pp_ <= 0) $pp_ = $batchCostMap[(int)($si_['batch_id'] ?? 0)] ?? 0.0;
-    $totalCOGS += $pp_ * (int)($si_['quantity'] ?? 0);
+    echo json_encode([
+        'ok'               => $range['ok'],
+        'error'            => $range['error'],
+        'badge_text'       => $activeBadgeText,
+        'range'            => $range,
+        'financial' => [
+            'net_revenue_fmt'      => $plain(money($fin['net_revenue'])),
+            'returns_count'        => (int)$fin['returns_count'],
+            'gross_profit'         => $fin['gross_profit'],
+            'gross_profit_fmt'     => $plain(money($fin['gross_profit'])),
+            'cogs_fmt'             => $plain(money($fin['cogs'])),
+            'operating_exp_fmt'    => $plain(money($fin['operating_expense'] ?? 0)),
+            'purchase_expense_fmt' => $plain(money($fin['purchase_expense'])),
+            'received_pos'         => (int)$fin['received_pos'],
+            'returns_refund_fmt'   => $plain(money($fin['returns_refund'])),
+            'pending_returns'      => (int)$fin['pending_returns'],
+        ],
+        'period_sales' => [
+            'net_sales_fmt' => $plain(money($fin['net_revenue'])),
+            'sale_count'    => (int)$ss['sale_count'],
+        ],
+        'charts'        => $periodData['charts'],
+        'top_medicines' => $topOut,
+        'recent_sales'  => $recentOut,
+    ]);
+    exit;
 }
-$netProfit = round($totalRev - $totalCOGS, 2);
 
+// ── 3. Current-State Operational Metrics (NEVER date-filtered) ──────────────
 $totalMeds  = $db->count('medicines');
-$totalStock = (int)array_sum(array_column($allBatches,'quantity'));
 $totalCusts = $db->count('customers');
 $totalSups  = $db->count('suppliers');
 
-$lowStock  = array_values(array_filter($allBatches, fn($b)=>($b['quantity']??0)>0&&($b['quantity']??0)<$lowQtyCfg));
-$expiring  = array_values(array_filter($allBatches, fn($b)=>($b['quantity']??0)>0&&($b['expiry_date']??'')>=$today&&($b['expiry_date']??'')<=$warnD));
-$expired   = array_values(array_filter($allBatches, fn($b)=>($b['quantity']??0)>0&&($b['expiry_date']??'')<$today));
-
-$medMap  = []; foreach($db->table('medicines') as $m) $medMap[$m['id']] = $m;
-$custMap = []; foreach($db->table('customers') as $c) $custMap[$c['id']] = $c;
-
-usort($allSales, fn($a,$b)=>($b['id']??0)<=>($a['id']??0));
-$recentSales = array_slice($allSales, 0, 8);
-
-// 7-day chart (computed from $allSales in memory — zero extra queries)
-$salesByDate = [];
-$sDateMap = [];
-foreach ($allSales as $s) {
-    $sd = $s['sale_date'] ?? '';
-    $salesByDate[$sd] = ($salesByDate[$sd] ?? 0) + (float)($s['grand_total'] ?? 0);
-    $sDateMap[$s['id']] = $sd;
-}
-$chart7 = []; $lbls7 = [];
-for ($i=6; $i>=0; $i--) {
-    $d = date('Y-m-d', strtotime("-{$i} days"));
-    $lbls7[] = date('D', strtotime($d));
-    $chart7[] = (int)($salesByDate[$d] ?? 0);
-}
-
-// Top 5 medicines (30d) + item counts per sale (1 pass over sales_items)
-$since30 = date('Y-m-d', strtotime('-30 days'));
-$medQty = [];
-$saleItemCounts = [];
-foreach($allSaleItemsDash as $si) {
-    $sid = $si['sale_id'] ?? 0;
-    $saleItemCounts[$sid] = ($saleItemCounts[$sid] ?? 0) + 1;
-    if (($sDateMap[$sid] ?? '') >= $since30) {
-        $mid = $si['medicine_id']??0;
-        $medQty[$mid] = ($medQty[$mid]??0) + ($si['quantity']??0);
-    }
-}
-arsort($medQty); $topMeds = array_slice($medQty, 0, 5, true);
-$maxTop = !empty($topMeds) ? max(array_values($topMeds)) : 1;
-
-// Aliases used in stats HTML
-$todayNet    = $todayRev;
-$monthNet    = $monthRev;
-$totalNet    = $totalRev;
-$todayRetAmt = (float)array_sum(array_column(array_values($returnedToday),'refund_amount'));
-$monthRetAmt = (float)array_sum(array_column(array_values($returnedMonth),'refund_amount'));
-$totalRetAmt = $totalRetRefund;
-$totalPOExp  = $totalPOExpense;
-$pendingPOs     = count(array_filter($allPOs, fn($p) => in_array($p['status']??'',['pending','price_updated'])));
-$processingPOs  = count(array_filter($allPOs, fn($p) => in_array($p['status']??'', ['confirmed','shipped'])));
-$cancelledPOs   = count(array_filter($allPOs, fn($p) => ($p['status']??'') === 'cancelled'));
-$receivedPOsCnt = count(array_filter($allPOs, fn($p) => ($p['status']??'') === 'received'));
-$grossProfit = $totalNet - $totalPOExp;
-
+$allBatches = $db->table('batches');
 $totalBatchesCount = count($allBatches);
-$outStock = array_values(array_filter($allBatches, fn($b) => ($b['quantity'] ?? 0) === 0));
+$totalStock = (int)array_sum(array_column($allBatches, 'quantity'));
+$lowStock   = array_values(array_filter($allBatches, fn($b) => ($b['quantity'] ?? 0) > 0 && ($b['quantity'] ?? 0) < $lowQtyCfg));
+$expiring   = array_values(array_filter($allBatches, fn($b) => ($b['quantity'] ?? 0) > 0 && ($b['expiry_date'] ?? '') >= $today && ($b['expiry_date'] ?? '') <= $warnD));
+$expired    = array_values(array_filter($allBatches, fn($b) => ($b['quantity'] ?? 0) > 0 && ($b['expiry_date'] ?? '') < $today));
+$outStock   = array_values(array_filter($allBatches, fn($b) => (int)($b['quantity'] ?? 0) === 0));
+
+$allPOs     = $db->table('purchase_orders');
+$pendingPOs   = count(array_filter($allPOs, fn($p) => in_array($p['status'] ?? '', ['pending', 'price_updated'])));
+$cancelledPOs = count(array_filter($allPOs, fn($p) => ($p['status'] ?? '') === 'cancelled'));
+
+// Monthly Net Sales card (current calendar month reference)
+$monthRange = parseDashboardDateRange(['preset' => 'this_month'], 'this_month');
+$monthData  = getDashboardPeriodData($db, $monthRange, 1, 1);
+$monthNet   = $monthData['financial']['net_revenue'];
+$monthCount = $monthData['sales_summary']['sale_count'];
+
+$medMap = [];
+foreach ($db->table('medicines') as $m) $medMap[$m['id']] = $m;
+
+$fin    = $periodData['financial'];
+$ss     = $periodData['sales_summary'];
+$charts = $periodData['charts'];
+$tops   = $periodData['top_medicines'];
+$recent = $periodData['recent_sales']['rows'];
+$maxTop = !empty($tops) ? max(1, max(array_map(fn($x) => (int)$x['units_sold'], $tops))) : 1;
 
 adminHeader('Dashboard', 'dashboard');
 ?>
 
-<div class="page-hdr">
-  <div>
+<div class="page-hdr dash-page-hdr">
+  <div style="min-width:0">
     <div class="page-title">Good <?= date('H')<12?'Morning':(date('H')<17?'Afternoon':'Evening') ?>, <?= e(explode(' ',$_SESSION['admin_name']??'Admin')[0]) ?></div>
-    <div class="page-sub"><?= date('l, d F Y') ?> &nbsp;|&nbsp; 30-Day Analytics &amp; Live Inventory Overview</div>
+    <div class="page-sub"><?= date('l, d F Y') ?> &nbsp;|&nbsp; <span id="dashPeriodSub"><?= e($activeBadgeText) ?></span> &amp; Live Inventory Overview</div>
   </div>
   <div class="page-actions">
+    <div class="dash-date-wrap" id="dashDateWrap">
+      <button type="button" class="btn btn-ghost dash-date-trigger" id="dashDateBtn" aria-expanded="false" aria-controls="dashDatePopover">
+        <i class="fa-regular fa-calendar"></i>
+        <span id="dashDateBtnLbl"><?= e($activeBadgeText) ?></span>
+        <i class="fa-solid fa-chevron-down" style="font-size:.65rem;opacity:.7"></i>
+      </button>
+      <div class="dash-date-popover" id="dashDatePopover" role="dialog" aria-label="Custom Date Filter" style="display:none">
+        <form id="dashDateForm" method="GET" action="index.php">
+          <input type="hidden" name="p" value="dashboard">
+          <input type="hidden" name="preset" value="custom">
+          <div class="form-group">
+            <label class="form-label" for="dashFromDate">From Date</label>
+            <input class="form-control form-control-sm" type="date" id="dashFromDate" name="start_date" value="<?= e($range['start']) ?>" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="dashToDate">To Date</label>
+            <input class="form-control form-control-sm" type="date" id="dashToDate" name="end_date" value="<?= e($range['end']) ?>" required>
+          </div>
+          <div id="dashDateErr" class="text-xs text-danger mb-2" style="<?= $range['error'] ? '' : 'display:none' ?>"><?= e((string)($range['error'] ?? '')) ?></div>
+          <div class="flex gap-2 justify-end">
+            <button type="button" class="btn btn-ghost btn-sm" id="dashDateReset">Reset</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="dashDateApply">Apply</button>
+          </div>
+        </form>
+      </div>
+    </div>
     <a href="index.php?p=batches" class="btn btn-ghost"><i class="fa-solid fa-boxes-stacked me-1"></i> + Add Stock</a>
     <a href="index.php?p=sales" class="btn btn-primary"><i class="fa-solid fa-cash-register me-1"></i> + New Sale</a>
   </div>
@@ -133,60 +171,61 @@ adminHeader('Dashboard', 'dashboard');
 <div class="alert alert-warning" role="alert"><span class="alert-body"><strong><?= count($lowStock) ?> item(s)</strong> below minimum stock threshold (<?= $lowQtyCfg ?> units). <a href="index.php?p=batches" style="color:inherit;font-weight:700">Reorder</a></span><button type="button" class="alert-close" aria-label="Close alert" onclick="this.parentElement.remove()">&#x2715;</button></div>
 <?php endif; ?>
 
+<div id="dashScope">
 <!-- Financial Metrics (4 equal columns desktop, 2 tablet, 1 mobile) -->
-<div class="erp-section-label">Financial Overview</div>
+<div class="erp-section-label">Financial Overview &mdash; <span id="dashFinLbl"><?= e($activeBadgeText) ?></span></div>
 <div class="row g-3 mb-3">
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-green erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div><div class="stat-lbl">Net Revenue</div></div>
-      <div><div class="stat-val"><?=money($totalRev)?></div><div class="stat-note">After <?=count(array_filter($allReturns,fn($r)=>($r['status']??'')==='processed'))?> processed return(s)</div></div>
+      <div><div class="stat-val" id="kpiNetRev"><?= money($fin['net_revenue']) ?></div><div class="stat-note" id="kpiNetRevNote">After <?= (int)$fin['returns_count'] ?> processed return(s)</div></div>
     </div>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
-    <div class="stat <?=$netProfit>=0?'s-blue':'s-orange'?> erp-kpi-card">
+    <div class="stat <?= $fin['gross_profit'] >= 0 ? 's-blue' : 's-orange' ?> erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div><div class="stat-lbl">Gross Profit (COGS)</div></div>
-      <div><div class="stat-val"><?=money($netProfit)?></div><div class="stat-note">COGS: <?=money($totalCOGS)?></div></div>
+      <div><div class="stat-val" id="kpiGrossProfit"><?= money($fin['gross_profit']) ?></div><div class="stat-note" id="kpiCogsNote">COGS: <?= money($fin['cogs']) ?><?= ($fin['operating_expense'] ?? 0) > 0 ? ' &bull; OpEx: ' . money($fin['operating_expense']) : '' ?></div></div>
     </div>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-red erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 3v5h-7V8z"/></svg></div><div class="stat-lbl">Purchase Expenses</div></div>
-      <div><div class="stat-val"><?=money($totalPOExpense)?></div><div class="stat-note"><?=$receivedPOsCnt?> received PO(s)</div></div>
+      <div><div class="stat-val" id="kpiPurchExp"><?= money($fin['purchase_expense']) ?></div><div class="stat-note" id="kpiPurchExpNote"><?= (int)$fin['received_pos'] ?> received PO(s)</div></div>
     </div>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-orange erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></div><div class="stat-lbl">Returns</div></div>
-      <div><div class="stat-val"><?=money($totalRetRefund)?></div><div class="stat-note"><?=count(array_filter($allReturns,fn($r)=>($r['status']??'')==='pending'))?> pending approval</div></div>
+      <div><div class="stat-val" id="kpiReturns"><?= money($fin['returns_refund']) ?></div><div class="stat-note" id="kpiReturnsNote"><?= (int)$fin['pending_returns'] ?> pending approval</div></div>
     </div>
   </div>
 </div>
 
-<!-- Operational Metrics (4 equal columns desktop, 2 tablet, 1 mobile) -->
+<!-- Operational Metrics (4 equal columns desktop, 2 tablet, 1 mobile — Current State) -->
 <div class="erp-section-label">Operational Metrics</div>
 <div class="row g-3 mb-3">
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-orange erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8"/><line x1="12" y1="22" x2="12" y2="12"/></svg></div><div class="stat-lbl">Stock Units</div></div>
-      <div><div class="stat-val"><?=number_format($totalStock)?></div><div class="stat-note"><?=count($lowStock)?> low, <?=count($outStock)?> out</div></div>
+      <div><div class="stat-val"><?= number_format($totalStock) ?></div><div class="stat-note"><?= count($lowStock) ?> low, <?= count($outStock) ?> out</div></div>
     </div>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-teal erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5a5 5 0 0 1 7.07 7.07l-7.5 7.5a5 5 0 0 1-7.07-7.07l7.5-7.5z"/></svg></div><div class="stat-lbl">Medicines</div></div>
-      <div><div class="stat-val"><?=$totalMeds?></div><div class="stat-note"><?=$totalBatchesCount?> total batch(es)</div></div>
+      <div><div class="stat-val"><?= $totalMeds ?></div><div class="stat-note"><?= $totalBatchesCount ?> total batch(es)</div></div>
     </div>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-purple erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div><div class="stat-lbl">Customers</div></div>
-      <div><div class="stat-val"><?=$totalCusts?></div><div class="stat-note">Registered patients</div></div>
+      <div><div class="stat-val"><?= $totalCusts ?></div><div class="stat-note">Registered patients</div></div>
     </div>
   </div>
   <div class="col-12 col-sm-6 col-xl-3">
     <div class="stat s-navy erp-kpi-card">
       <div><div class="stat-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg></div><div class="stat-lbl">Suppliers</div></div>
-      <div><div class="stat-val"><?=$totalSups?></div><div class="stat-note"><?=$pendingPOs?> pending PO(s)<?=$cancelledPOs>0?' &bull; '.$cancelledPOs.' cancelled':''?></div></div>
+      <div><div class="stat-val"><?= $totalSups ?></div><div class="stat-note"><?= $pendingPOs ?> pending PO(s)<?= $cancelledPOs > 0 ? ' &bull; ' . $cancelledPOs . ' cancelled' : '' ?></div></div>
     </div>
   </div>
 </div>
@@ -196,16 +235,16 @@ adminHeader('Dashboard', 'dashboard');
   <div class="col-12 col-md-6">
     <div class="stat s-green erp-kpi-card">
       <div class="d-flex justify-content-between align-items-center">
-        <div><div class="stat-lbl">Today Net Sales (<?= date('d M Y') ?>)</div><div class="stat-val"><?=money($todayNet)?></div></div>
-        <div class="text-end"><span class="chip chip-green"><?=count($todaySales)?> sale(s)</span></div>
+        <div><div class="stat-lbl" id="periodSalesLbl">Selected Net Sales (<?= e($activeBadgeText) ?>)</div><div class="stat-val" id="periodSalesVal"><?= money($fin['net_revenue']) ?></div></div>
+        <div class="text-end"><span class="chip chip-green" id="periodSalesCnt"><?= (int)$ss['sale_count'] ?> sale(s)</span></div>
       </div>
     </div>
   </div>
   <div class="col-12 col-md-6">
     <div class="stat s-blue erp-kpi-card">
       <div class="d-flex justify-content-between align-items-center">
-        <div><div class="stat-lbl">Monthly Net Sales (<?= date('F Y') ?>)</div><div class="stat-val"><?=money($monthNet)?></div></div>
-        <div class="text-end"><span class="chip chip-blue"><?=count($monthSales)?> sale(s)</span></div>
+        <div><div class="stat-lbl">Monthly Net Sales (<?= date('F Y') ?>)</div><div class="stat-val"><?= money($monthNet) ?></div></div>
+        <div class="text-end"><span class="chip chip-blue"><?= (int)$monthCount ?> sale(s)</span></div>
       </div>
     </div>
   </div>
@@ -215,10 +254,10 @@ adminHeader('Dashboard', 'dashboard');
 <div class="row g-3 mb-3">
   <div class="col-12 col-lg-6">
     <div class="card h-100">
-      <div class="card-hdr"><div class="card-title">Revenue Analytics &mdash; Last 7 Days</div><span class="chip chip-blue"><?= money(array_sum($chart7)) ?></span></div>
+      <div class="card-hdr"><div class="card-title">Revenue Analytics &mdash; <span id="chartTitleLbl"><?= e($activeBadgeText) ?></span></div><span class="chip chip-blue" id="chartSumChip"><?= money(array_sum($charts['revenue'])) ?></span></div>
       <div class="card-body">
         <div style="position:relative;height:210px">
-          <canvas id="revChartCanvas" role="img" aria-label="Revenue for the last 7 days"></canvas>
+          <canvas id="revChartCanvas" role="img" aria-label="Revenue analytics chart"></canvas>
         </div>
         <div id="revChartFallback" class="bar-chart" style="display:none;height:100px"></div>
       </div>
@@ -227,18 +266,18 @@ adminHeader('Dashboard', 'dashboard');
 
   <div class="col-12 col-lg-6">
     <div class="card h-100">
-      <div class="card-hdr"><div class="card-title">Top Medicines (Last 30 Days)</div><a href="index.php?p=reports" class="btn btn-ghost btn-sm">Full Report</a></div>
-      <div class="card-body p0">
-        <?php if (empty($topMeds)): ?>
-          <div class="empty-state" style="padding:36px 20px"><p>No medicine sales recorded in the last 30 days.</p></div>
-        <?php else: $ri=1; foreach($topMeds as $mid=>$units): $med=$medMap[$mid]??null; ?>
+      <div class="card-hdr"><div class="card-title">Top Medicines (<span id="topMedsLbl"><?= e($activeBadgeText) ?></span>)</div><a href="index.php?p=reports" class="btn btn-ghost btn-sm">Full Report</a></div>
+      <div class="card-body p0" id="topMedsBody">
+        <?php if (empty($tops)): ?>
+          <div class="empty-state" style="padding:36px 20px"><p>No medicine sales recorded in this period.</p></div>
+        <?php else: $ri = 1; foreach ($tops as $tm): $units = (int)$tm['units_sold']; ?>
           <div class="flex items-center gap-2" style="padding:11px 16px;border-bottom:1px solid var(--g3)">
             <div style="width:24px;height:24px;border-radius:6px;background:var(--navy-lt);color:var(--navy);font-size:.72rem;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0"><?= $ri++ ?></div>
             <div style="flex:1;min-width:0">
-              <div class="fw-600 truncate" style="font-size:.83rem"><?= e($med['name']??'Unknown') ?></div>
-              <div class="prog" style="margin-top:4px"><div class="prog-bar" style="width:<?= round($units/$maxTop*100) ?>%"></div></div>
+              <div class="fw-600 truncate" style="font-size:.83rem"><?= e($tm['med_name']) ?></div>
+              <div class="prog" style="margin-top:4px"><div class="prog-bar" style="width:<?= round($units / $maxTop * 100) ?>%"></div></div>
             </div>
-            <span class="chip chip-blue"><?= (int)$units ?> units</span>
+            <span class="chip chip-blue"><?= $units ?> units</span>
           </div>
         <?php endforeach; endif; ?>
       </div>
@@ -246,7 +285,7 @@ adminHeader('Dashboard', 'dashboard');
   </div>
 </div>
 
-<!-- Inventory Intelligence (2 equal columns) -->
+<!-- Inventory Intelligence (2 equal columns — Current State) -->
 <div class="row g-3 mb-3">
   <div class="col-12 col-lg-6">
     <div class="card h-100">
@@ -263,8 +302,8 @@ adminHeader('Dashboard', 'dashboard');
           <div class="flex items-center gap-2" style="padding:10px 16px;border-bottom:1px solid var(--g3)">
             <span class="status-dot <?= $b['_t']==='out'?'dot-red':'dot-orange' ?>"></span>
             <div style="flex:1;min-width:0">
-              <div class="fw-600 truncate" style="font-size:.83rem"><?= e($med['name']??'—') ?></div>
-              <div class="text-xs text-muted">Batch: <?= e($b['batch_no']??'—') ?> &bull; Min threshold: <?= $lowQtyCfg ?></div>
+              <div class="fw-600 truncate" style="font-size:.83rem"><?= e($med['name']??'&mdash;') ?></div>
+              <div class="text-xs text-muted">Batch: <?= e($b['batch_no']??'&mdash;') ?> &bull; Min threshold: <?= $lowQtyCfg ?></div>
             </div>
             <?= $b['_t']==='out' ? '<span class="chip chip-red">Out of Stock</span>' : '<span class="chip chip-orange">'.(int)$b['quantity'].' left</span>' ?>
           </div>
@@ -288,8 +327,8 @@ adminHeader('Dashboard', 'dashboard');
           <div class="flex items-center gap-2" style="padding:10px 16px;border-bottom:1px solid var(--g3)">
             <span class="status-dot <?= $b['_exp']?'dot-red':'dot-orange' ?>"></span>
             <div style="flex:1;min-width:0">
-              <div class="fw-600 truncate" style="font-size:.83rem"><?= e($med['name']??'—') ?></div>
-              <div class="text-xs text-muted">Batch: <?= e($b['batch_no']??'—') ?> &bull; Qty: <?= (int)($b['quantity']??0) ?></div>
+              <div class="fw-600 truncate" style="font-size:.83rem"><?= e($med['name']??'&mdash;') ?></div>
+              <div class="text-xs text-muted">Batch: <?= e($b['batch_no']??'&mdash;') ?> &bull; Qty: <?= (int)($b['quantity']??0) ?></div>
             </div>
             <?= expiryChip($b['expiry_date']??'') ?>
           </div>
@@ -303,46 +342,49 @@ adminHeader('Dashboard', 'dashboard');
 <div class="row g-3">
   <div class="col-12">
     <div class="card">
-      <div class="card-hdr"><div class="card-title">Recent Sales</div><a href="index.php?p=sales_hist" class="btn btn-ghost btn-sm">View All Sales</a></div>
-      <?php if (empty($recentSales)): ?>
-        <div class="empty-state"><p>No sales yet.</p><a href="index.php?p=sales" class="btn btn-primary btn-sm">Start Billing</a></div>
+      <div class="card-hdr"><div class="card-title">Recent Sales (<span id="recentSalesLbl"><?= e($activeBadgeText) ?></span>)</div><a href="index.php?p=sales_hist" class="btn btn-ghost btn-sm">View All Sales</a></div>
+      <div id="recentSalesBody">
+      <?php if (empty($recent)): ?>
+        <div class="empty-state"><p>No sales recorded for this period.</p><a href="index.php?p=sales" class="btn btn-primary btn-sm">Start Billing</a></div>
       <?php else: ?>
       <div class="table-wrap">
         <table class="tbl">
           <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th class="tc">Items</th><th>Payment</th><th class="tr">Total</th><th class="tr">Action</th></tr></thead>
           <tbody>
-          <?php foreach($recentSales as $s):
-            $cust  = $custMap[$s['customer_id']??0] ?? null;
-            $ic    = $saleItemCounts[$s['id']] ?? 0;
-            $grand = (float)($s['grand_total']??(($s['total_amount']??0)+($s['gst_amount']??0)));
+          <?php foreach ($recent as $s):
+            $sid   = (int)$s['id'];
+            $grand = (float)($s['grand_total'] ?? (($s['total_amount'] ?? 0) + ($s['gst_amount'] ?? 0)));
             $pSt   = strtolower((string)($s['payment_status'] ?? 'paid'));
             $pChip = $pSt === 'paid' ? 'chip-green' : ($pSt === 'partial' ? 'chip-orange' : 'chip-red');
           ?>
           <tr>
-            <td><span class="chip chip-blue"><?= invNo($s['id']) ?></span></td>
-            <td class="text-sm"><?= dateF($s['sale_date']??'') ?></td>
-            <td class="fw-600"><?= e($cust['name']??'Walk-in') ?></td>
-            <td class="tc"><span class="chip chip-gray"><?= $ic ?></span></td>
-            <td class="text-sm"><?= e(ucfirst($s['payment_method']??'cash')) ?> <span class="chip <?=$pChip?>" style="margin-left:4px"><?= e(strtoupper($pSt)) ?></span></td>
+            <td><span class="chip chip-blue"><?= invNo($sid) ?></span></td>
+            <td class="text-sm"><?= dateF((string)($s['sale_date'] ?? '')) ?></td>
+            <td class="fw-600"><?= e($s['customer_name'] ?? 'Walk-in') ?></td>
+            <td class="tc"><span class="chip chip-gray"><?= (int)($s['item_count'] ?? 0) ?></span></td>
+            <td class="text-sm"><?= e(ucfirst($s['payment_method'] ?? 'cash')) ?> <span class="chip <?= $pChip ?>" style="margin-left:4px"><?= e(strtoupper($pSt)) ?></span></td>
             <td class="tr fw-600 text-blue"><?= money($grand) ?></td>
-            <td class="tr"><a href="index.php?p=view_inv&sale_id=<?= (int)$s['id'] ?>" class="btn btn-ghost btn-sm">View</a></td>
+            <td class="tr"><a href="index.php?p=view_inv&sale_id=<?= $sid ?>" class="btn btn-ghost btn-sm">View</a></td>
           </tr>
           <?php endforeach; ?>
           </tbody>
         </table>
       </div>
       <?php endif; ?>
+      </div>
     </div>
   </div>
 </div>
+</div><!-- /#dashScope -->
 
 <?php adminFooter(); ?>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-  var labels = <?= json_encode($lbls7) ?>;
-  var values = <?= json_encode($chart7) ?>;
+  var labels = <?= json_encode($charts['labels']) ?>;
+  var values = <?= json_encode($charts['revenue']) ?>;
   var canvas = document.getElementById('revChartCanvas');
+  var revChart = null;
 
   function chartColors() {
     var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -356,7 +398,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   if (canvas && window.Chart) {
     var c = chartColors();
-    var revChart = new Chart(canvas.getContext('2d'), {
+    revChart = new Chart(canvas.getContext('2d'), {
       type: 'bar',
       data: {
         labels: labels,
@@ -382,6 +424,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     new MutationObserver(function () {
+      if (!revChart) return;
       var nc = chartColors();
       revChart.data.datasets[0].backgroundColor = nc.bar;
       revChart.data.datasets[0].borderColor = nc.border;
@@ -390,9 +433,127 @@ document.addEventListener('DOMContentLoaded', function () {
       revChart.options.scales.y.grid.color = nc.grid;
       revChart.update('none');
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  } else if (typeof drawBarChart === 'function') {
-    var fb = document.getElementById('revChartFallback');
-    if (fb) { fb.style.display = 'flex'; drawBarChart('revChartFallback', values, '#0B2545'); }
+  }
+
+  // ── Compact Custom Date Popover ──
+  var btn  = document.getElementById('dashDateBtn');
+  var pop  = document.getElementById('dashDatePopover');
+  var wrap = document.getElementById('dashDateWrap');
+  var form = document.getElementById('dashDateForm');
+  var errEl= document.getElementById('dashDateErr');
+  var todayStr = <?= json_encode($today) ?>;
+
+  function setPop(open) {
+    if (!pop || !btn) return;
+    pop.classList.toggle('open', open);
+    pop.style.display = open ? 'block' : 'none';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) document.getElementById('dashFromDate').focus();
+  }
+
+  if (btn) btn.addEventListener('click', function (e) { e.stopPropagation(); setPop(!pop.classList.contains('open')); });
+  document.addEventListener('click', function (e) { if (wrap && !wrap.contains(e.target)) setPop(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setPop(false); });
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function applyRange(qsParams, isReset) {
+    var scope = document.getElementById('dashScope');
+    if (scope) scope.classList.add('dash-scope-loading');
+    if (errEl) errEl.style.display = 'none';
+
+    fetch('index.php?' + qsParams.toString() + '&ajax=1', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (scope) scope.classList.remove('dash-scope-loading');
+        if (!res.ok && res.error) {
+          if (errEl) { errEl.textContent = res.error; errEl.style.display = ''; }
+          return;
+        }
+        setPop(false);
+        window.history.replaceState({}, '', 'index.php?' + qsParams.toString());
+
+        var lbl = res.badge_text || 'Today';
+        document.getElementById('dashDateBtnLbl').textContent = lbl;
+        document.getElementById('dashPeriodSub').textContent  = lbl;
+        document.getElementById('dashFinLbl').textContent     = lbl;
+        document.getElementById('periodSalesLbl').textContent = 'Selected Net Sales (' + lbl + ')';
+        document.getElementById('chartTitleLbl').textContent  = lbl;
+        document.getElementById('topMedsLbl').textContent     = lbl;
+        document.getElementById('recentSalesLbl').textContent = lbl;
+
+        var f = res.financial;
+        document.getElementById('kpiNetRev').textContent      = f.net_revenue_fmt;
+        document.getElementById('kpiNetRevNote').textContent  = 'After ' + f.returns_count + ' processed return(s)';
+        document.getElementById('kpiGrossProfit').textContent = f.gross_profit_fmt;
+        document.getElementById('kpiCogsNote').textContent    = 'COGS: ' + f.cogs_fmt + (f.operating_exp_fmt && f.operating_exp_fmt !== '₹0.00' ? ' • OpEx: ' + f.operating_exp_fmt : '');
+        document.getElementById('kpiPurchExp').textContent    = f.purchase_expense_fmt;
+        document.getElementById('kpiPurchExpNote').textContent= f.received_pos + ' received PO(s)';
+        document.getElementById('kpiReturns').textContent     = f.returns_refund_fmt;
+        document.getElementById('kpiReturnsNote').textContent = f.pending_returns + ' pending approval';
+
+        document.getElementById('periodSalesVal').textContent = res.period_sales.net_sales_fmt;
+        document.getElementById('periodSalesCnt').textContent = res.period_sales.sale_count + ' sale(s)';
+
+        var sumRev = (res.charts.revenue || []).reduce(function (a, b) { return a + Number(b || 0); }, 0);
+        document.getElementById('chartSumChip').textContent = '₹' + sumRev.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (revChart) {
+          revChart.data.labels = res.charts.labels;
+          revChart.data.datasets[0].data = res.charts.revenue;
+          revChart.update();
+        }
+
+        var topBox = document.getElementById('topMedsBody');
+        if (!res.top_medicines || res.top_medicines.length === 0) {
+          topBox.innerHTML = '<div class="empty-state" style="padding:36px 20px"><p>No medicine sales recorded in this period.</p></div>';
+        } else {
+          topBox.innerHTML = res.top_medicines.map(function (tm, i) {
+            return '<div class="flex items-center gap-2" style="padding:11px 16px;border-bottom:1px solid var(--g3)">'
+              + '<div style="width:24px;height:24px;border-radius:6px;background:var(--navy-lt);color:var(--navy);font-size:.72rem;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0">' + (i + 1) + '</div>'
+              + '<div style="flex:1;min-width:0"><div class="fw-600 truncate" style="font-size:.83rem">' + esc(tm.name) + '</div>'
+              + '<div class="prog" style="margin-top:4px"><div class="prog-bar" style="width:' + tm.pct + '%"></div></div></div>'
+              + '<span class="chip chip-blue">' + tm.units + ' units</span></div>';
+          }).join('');
+        }
+
+        var recBox = document.getElementById('recentSalesBody');
+        if (!res.recent_sales || res.recent_sales.length === 0) {
+          recBox.innerHTML = '<div class="empty-state"><p>No sales recorded for this period.</p><a href="index.php?p=sales" class="btn btn-primary btn-sm">Start Billing</a></div>';
+        } else {
+          recBox.innerHTML = '<div class="table-wrap"><table class="tbl"><thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th class="tc">Items</th><th>Payment</th><th class="tr">Total</th><th class="tr">Action</th></tr></thead><tbody>'
+            + res.recent_sales.map(function (r) {
+              return '<tr><td><span class="chip chip-blue">' + esc(r.inv_no) + '</span></td>'
+                + '<td class="text-sm">' + esc(r.sale_date_fmt) + '</td>'
+                + '<td class="fw-600">' + esc(r.customer_name) + '</td>'
+                + '<td class="tc"><span class="chip chip-gray">' + r.item_count + '</span></td>'
+                + '<td class="text-sm">' + esc(r.payment_method) + ' <span class="chip ' + esc(r.status_chip) + '" style="margin-left:4px">' + esc(r.payment_status) + '</span></td>'
+                + '<td class="tr fw-600 text-blue">' + esc(r.grand_fmt) + '</td>'
+                + '<td class="tr"><a href="index.php?p=view_inv&sale_id=' + r.id + '" class="btn btn-ghost btn-sm">View</a></td></tr>';
+            }).join('') + '</tbody></table></div>';
+        }
+      });
+  }
+
+  if (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var fd = document.getElementById('dashFromDate').value;
+      var td = document.getElementById('dashToDate').value;
+      if (!fd || !td) { errEl.textContent = 'Select both From and To dates.'; errEl.style.display = ''; return; }
+      if (fd > td) { errEl.textContent = 'From Date cannot be later than To Date.'; errEl.style.display = ''; return; }
+      applyRange(new URLSearchParams({ p: 'dashboard', preset: 'custom', start_date: fd, end_date: td }), false);
+    });
+  }
+
+  var resetBtn = document.getElementById('dashDateReset');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', function () {
+      document.getElementById('dashFromDate').value = todayStr;
+      document.getElementById('dashToDate').value   = todayStr;
+      applyRange(new URLSearchParams({ p: 'dashboard' }), true);
+    });
   }
 });
 </script>

@@ -157,6 +157,9 @@ function adminHeader(string $title, string $activePage = ''): void {
     echo _navItem('discounts','Discounts','tag',$activePage);
     echo '</ul><button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpFin">Finance ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpFin">';
     echo _navItem('ledger','Ledger','book',$activePage);
+    if (function_exists('hasExpensePerm') && hasExpensePerm('expenses.view')) {
+        echo _navItem('expenses','Expenses','tag',$activePage);
+    }
     echo _navItem('reports','Analytics','chart',$activePage);
     echo _navItem('expiry','Expiry Report','clock',$activePage,$nExp);
     echo '</ul><button type="button" class="sb-group-btn" aria-expanded="true" aria-controls="navGrpAdmin">Administration ' . $grpChevron . '</button><ul class="sb-nav" id="navGrpAdmin">';
@@ -205,6 +208,7 @@ function adminFooter(): void {
         ['purchase','Purchase Orders','Alt+P'],['reports','Analytics & Reports','Alt+R'],
         ['customers','Customers',''],['suppliers','Suppliers',''],
         ['returns','Returns',''],['ledger','Ledger',''],
+        ['expenses','Expenses',''],
     ];
     foreach ($qLinks as $ql) {
         echo '<a href="index.php?p=' . $ql[0] . '" class="btn btn-ghost" style="justify-content:space-between;text-align:left"><span>' . $ql[1] . '</span>' . ($ql[2] ? '<kbd>' . $ql[2] . '</kbd>' : '') . '</a>';

@@ -33,6 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $hsn         = trim(post('hsn'));
         $gst         = postFloat('gst_pct', 12);
         $barcode     = trim(post('barcode'));
+        $sku         = trim(post('sku'));
         $minStock    = max(0, postInt('min_stock', 10));
         $rack        = trim(post('rack'));
         $status      = post('status', 'active') === 'inactive' ? 'inactive' : 'active';
@@ -53,17 +54,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($company === '') $errors[] = 'Manufacturer is required.';
         if ($gst < 0 || $gst > 28) $errors[] = 'GST rate must be between 0% and 28%.';
 
-        if ($name !== '') {
-            $dupName = $db->findOne('medicines', fn($m) =>
-                strtolower($m['name'] ?? '') === strtolower($name) && (int)$m['id'] !== $id
+        // Allow same name/generic across different strengths, dosage forms, or manufacturers.
+        // Warn only when exact variant identity (name + generic + strength + dosage_form + manufacturer) matches.
+        $dupVariantWarn = '';
+        if ($name !== '' && post('confirm_duplicate') !== '1') {
+            $norm = fn($v) => strtolower(trim((string)$v));
+            $dupVariant = $db->findOne('medicines', fn($m) =>
+                (int)$m['id'] !== $id
+                && $norm($m['name'] ?? '') === $norm($name)
+                && $norm($m['generic_name'] ?? '') === $norm($generic)
+                && $norm($m['strength'] ?? '') === $norm($strength)
+                && $norm($m['dosage_form'] ?? '') === $norm($dosageForm ?: $cat)
+                && $norm($m['company'] ?? '') === $norm($company)
             );
-            if ($dupName) $errors[] = 'A medicine named "' . $name . '" already exists.';
+            if ($dupVariant) {
+                $dupVariantWarn = 'Possible duplicate variant: "' . ($dupVariant['name'] ?? '') . '" with matching generic, strength, dosage form, and manufacturer already exists (ID #' . (int)$dupVariant['id'] . '). Check "Confirm save anyway" to proceed.';
+                $errors[] = $dupVariantWarn;
+            }
         }
         if ($barcode !== '') {
             $dupBarcode = $db->findOne('medicines', fn($m) =>
                 strtolower(trim((string)($m['barcode'] ?? ''))) === strtolower($barcode) && (int)$m['id'] !== $id
             );
             if ($dupBarcode) $errors[] = 'Barcode "' . $barcode . '" is already assigned to "' . ($dupBarcode['name'] ?? 'another medicine') . '".';
+        }
+        if ($sku !== '') {
+            $dupSku = $db->findOne('medicines', fn($m) =>
+                strtolower(trim((string)($m['sku'] ?? ''))) === strtolower($sku) && (int)$m['id'] !== $id
+            );
+            if ($dupSku) $errors[] = 'SKU "' . $sku . '" is already assigned to "' . ($dupSku['name'] ?? 'another medicine') . '".';
         }
 
         if (empty($errors)) {
@@ -77,6 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'dosage_form'   => $dosageForm ?: $cat,
                 'hsn_code'      => $hsn,
                 'barcode'       => $barcode !== '' ? $barcode : null,
+                'sku'           => $sku !== '' ? $sku : null,
                 'gst_percent'   => $gst,
                 'rack_location' => $rack,
                 'min_stock'     => $minStock,
@@ -136,20 +156,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (!empty($parsed['rows']) && empty($errors)) {
                 $existingMeds = $db->table('medicines');
-                $dbNames = [];
+                $norm = fn($v) => strtolower(trim((string)$v));
+                $variantKey = fn($n, $g, $s, $df, $co) => $norm($n) . '|' . $norm($g) . '|' . $norm($s) . '|' . $norm($df) . '|' . $norm($co);
+
+                $dbVariants = [];
                 $dbBarcodes = [];
                 foreach ($existingMeds as $em) {
-                    $dbNames[strtolower(trim((string)($em['name'] ?? '')))] = true;
+                    $dbVariants[$variantKey($em['name'] ?? '', $em['generic_name'] ?? '', $em['strength'] ?? '', $em['dosage_form'] ?? '', $em['company'] ?? '')] = true;
                     $bc = strtolower(trim((string)($em['barcode'] ?? '')));
                     if ($bc !== '') $dbBarcodes[$bc] = true;
                 }
-                $seenNames = [];
+                $seenVariants = [];
                 $seenBarcodes = [];
+                $validDosageMap = [];
+                foreach (DOSAGE_FORMS as $df) $validDosageMap[strtolower($df)] = $df;
+
                 $validCnt = 0; $dupCnt = 0; $errCnt = 0;
 
                 foreach ($parsed['rows'] as $row) {
-                    $nKey = strtolower($row['name']);
+                    $vKey = $variantKey($row['name'], $row['generic'], $row['strength'], $row['dosage_form'], $row['company']);
                     $bKey = strtolower($row['barcode']);
+                    $dfKey = strtolower($row['dosage_form']);
                     $row['_status'] = 'valid';
                     $row['_reason'] = 'Ready';
 
@@ -161,16 +188,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $row['_status'] = 'error';
                         $row['_reason'] = 'Invalid GST (' . $row['gst'] . ')';
                         $errCnt++;
-                    } elseif (isset($dbNames[$nKey]) || isset($seenNames[$nKey])) {
+                    } elseif ($row['min_stock_raw'] !== '' && (!is_numeric($row['min_stock_raw']) || (int)$row['min_stock_raw'] < 0 || (string)(int)$row['min_stock_raw'] !== (string)trim((string)$row['min_stock_raw']))) {
+                        $row['_status'] = 'error';
+                        $row['_reason'] = 'Invalid min_stock (' . $row['min_stock_raw'] . ')';
+                        $errCnt++;
+                    } elseif ($dfKey !== '' && !isset($validDosageMap[$dfKey])) {
+                        $row['_status'] = 'error';
+                        $row['_reason'] = 'Invalid dosage_form (' . $row['dosage_form'] . ')';
+                        $errCnt++;
+                    } elseif (isset($dbVariants[$vKey]) || isset($seenVariants[$vKey])) {
                         $row['_status'] = 'duplicate';
-                        $row['_reason'] = isset($dbNames[$nKey]) ? 'Exists in database' : 'Duplicate in file';
+                        $row['_reason'] = isset($dbVariants[$vKey]) ? 'Variant exists in database' : 'Duplicate variant in file';
                         $dupCnt++;
                     } elseif ($bKey !== '' && (isset($dbBarcodes[$bKey]) || isset($seenBarcodes[$bKey]))) {
                         $row['_status'] = 'duplicate';
                         $row['_reason'] = isset($dbBarcodes[$bKey]) ? 'Barcode exists in database' : 'Duplicate barcode in file';
                         $dupCnt++;
                     } else {
-                        $seenNames[$nKey] = true;
+                        if ($dfKey !== '') $row['dosage_form'] = $validDosageMap[$dfKey];
+                        $seenVariants[$vKey] = true;
                         if ($bKey !== '') $seenBarcodes[$bKey] = true;
                         $validCnt++;
                     }
@@ -195,10 +231,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             foreach ($rows as $r) {
                 if (($r['_status'] ?? 'valid') !== 'valid') { $skipped++; continue; }
-                if (!empty($r['category']) && !in_array($r['category'], $cats, true)) {
-                    if (!$db->findOne('categories', fn($c) => strtolower($c['name']) === strtolower($r['category']))) {
-                        $db->insert('categories', ['name' => $r['category'], 'type' => 'custom']);
-                        $cats[] = $r['category'];
+                $catVal = $r['category'] !== '' ? $r['category'] : $r['dosage_form'];
+                if ($catVal !== '' && !in_array($catVal, $cats, true)) {
+                    if (!$db->findOne('categories', fn($c) => strtolower($c['name']) === strtolower($catVal))) {
+                        $db->insert('categories', ['name' => $catVal, 'type' => 'custom']);
+                        $cats[] = $catVal;
                     }
                 }
                 $db->insert('medicines', [
@@ -207,14 +244,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'composition'   => $r['composition'],
                     'strength'      => $r['strength'],
                     'company'       => $r['company'],
-                    'category'      => $r['category'],
-                    'dosage_form'   => $r['dosage_form'] ?: $r['category'],
+                    'category'      => $catVal,
+                    'dosage_form'   => $r['dosage_form'] ?: $catVal,
                     'hsn_code'      => $r['hsn'],
                     'barcode'       => $r['barcode'] !== '' ? $r['barcode'] : null,
                     'gst_percent'   => (float)$r['gst'],
                     'rack_location' => $r['rack'],
                     'min_stock'     => max(0, (int)$r['min_stock']),
-                    'status'        => 'active',
+                    'status'        => ($r['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
+                    'description'   => (string)($r['description'] ?? ''),
                     'created_at'    => date('Y-m-d H:i:s'),
                 ]);
                 $imp++;
@@ -239,10 +277,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($act === 'sample_csv') {
         header('Content-Type: text/csv; charset=UTF-8');
         header('Content-Disposition: attachment; filename="medicines_sample.csv"');
+        echo "\xEF\xBB\xBF";
         $fp = fopen('php://output', 'w');
-        fputcsv($fp, ['name', 'generic', 'composition', 'strength', 'company', 'category', 'dosage_form', 'hsn', 'barcode', 'gst', 'rack', 'min_stock']);
-        fputcsv($fp, ['Paracetamol 500mg', 'Acetaminophen', 'Paracetamol IP', '500mg', 'Sun Pharma', 'Tablet', 'Tablet', '30049099', '8901234500011', '12', 'A-1', '20']);
-        fputcsv($fp, ['Amoxicillin 250mg', 'Amoxicillin', 'Amoxicillin Trihydrate', '250mg', 'Cipla', 'Capsule', 'Capsule', '30041099', '8901234500028', '12', 'B-3', '15']);
+        fputcsv($fp, ['name', 'generic', 'composition', 'strength', 'company', 'dosage_form', 'hsn', 'barcode', 'gst', 'rack', 'min_stock', 'status', 'description']);
+        fputcsv($fp, ['Paracetamol 500mg', 'Paracetamol', 'Paracetamol', '500mg', 'ABC Pharmaceuticals', 'Tablet', '30049099', '8901234567890', '5', 'A-12', '20', 'active', 'Paracetamol tablet 500mg']);
+        fputcsv($fp, ['Amoxicillin 250mg', 'Amoxicillin', 'Amoxicillin', '250mg', 'XYZ Pharma', 'Capsule', '30041000', '8901234567891', '5', 'B-04', '15', 'active', 'Amoxicillin capsule 250mg']);
+        fputcsv($fp, ['Cetirizine 10mg', 'Cetirizine', 'Cetirizine', '10mg', 'ABC Pharmaceuticals', 'Tablet', '30049099', '8901234567892', '5', 'A-15', '10', 'active', 'Cetirizine tablet 10mg']);
         fclose($fp);
         exit;
     }
@@ -267,21 +307,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ── PARSERS (CSV & DOMDocument XLSX) ──────────────────────────────
 function mapImportRow(array $map): array {
-    $name = trim((string)($map['name'] ?? $map['medicine_name'] ?? $map['medicine'] ?? ''));
+    $name   = trim((string)($map['name'] ?? $map['medicine_name'] ?? $map['medicine'] ?? ''));
     $gstRaw = trim((string)($map['gst'] ?? $map['gst_percent'] ?? $map['gst_rate'] ?? '12'));
+    $msRaw  = trim((string)($map['min_stock'] ?? ''));
+    $stRaw  = strtolower(trim((string)($map['status'] ?? 'active')));
     return [
-        'name'        => $name,
-        'generic'     => trim((string)($map['generic'] ?? $map['generic_name'] ?? '')),
-        'composition' => trim((string)($map['composition'] ?? '')),
-        'strength'    => trim((string)($map['strength'] ?? '')),
-        'company'     => trim((string)($map['company'] ?? $map['manufacturer'] ?? '')),
-        'category'    => trim((string)($map['category'] ?? '')),
-        'dosage_form' => trim((string)($map['dosage_form'] ?? $map['form'] ?? $map['category'] ?? '')),
-        'hsn'         => trim((string)($map['hsn'] ?? $map['hsn_code'] ?? '')),
-        'barcode'     => trim((string)($map['barcode'] ?? $map['sku'] ?? '')),
-        'gst'         => $gstRaw === '' ? 12 : $gstRaw,
-        'rack'        => trim((string)($map['rack'] ?? $map['rack_location'] ?? '')),
-        'min_stock'   => is_numeric($ms = trim((string)($map['min_stock'] ?? '10'))) ? (int)$ms : 10,
+        'name'          => $name,
+        'generic'       => trim((string)($map['generic'] ?? $map['generic_name'] ?? '')),
+        'composition'   => trim((string)($map['composition'] ?? '')),
+        'strength'      => trim((string)($map['strength'] ?? '')),
+        'company'       => trim((string)($map['company'] ?? $map['manufacturer'] ?? '')),
+        'category'      => trim((string)($map['category'] ?? '')),
+        'dosage_form'   => trim((string)($map['dosage_form'] ?? $map['form'] ?? $map['category'] ?? '')),
+        'hsn'           => trim((string)($map['hsn'] ?? $map['hsn_code'] ?? '')),
+        'barcode'       => trim((string)($map['barcode'] ?? $map['sku'] ?? '')),
+        'gst'           => $gstRaw === '' ? 12 : $gstRaw,
+        'rack'          => trim((string)($map['rack'] ?? $map['rack_location'] ?? '')),
+        'min_stock_raw' => $msRaw,
+        'min_stock'     => $msRaw === '' ? 10 : (is_numeric($msRaw) ? max(0, (int)$msRaw) : 10),
+        'status'        => $stRaw === 'inactive' ? 'inactive' : 'active',
+        'description'   => trim((string)($map['description'] ?? '')),
     ];
 }
 
@@ -386,60 +431,121 @@ function parseXlsxMedicines(string $path): array {
     return ['rows' => $rows, 'error' => ''];
 }
 
-// ── EXPORT CSV (Formula-Injection Safe) ───────────────────────────
+// ── FILTER & STOCK HELPERS (Shared by Export & List) ─────────────
+function _medStockMap($db): array {
+    $map = [];
+    $todayStr = date('Y-m-d');
+    foreach ($db->table('batches') as $bx) {
+        $qty = (int)($bx['quantity'] ?? 0);
+        if ($qty > 0 && (($bx['expiry_date'] ?? '') === '' || ($bx['expiry_date'] ?? '') >= $todayStr)) {
+            $bmid = (int)($bx['medicine_id'] ?? 0);
+            $map[$bmid] = ($map[$bmid] ?? 0) + $qty;
+        }
+    }
+    return $map;
+}
+
+function _medFilteredAll($db, string $q, string $fcat, string $fstatus): array {
+    if ($db instanceof MySQLDB) {
+        $pdo = $db->pdo();
+        $where = ['1=1']; $vals = [];
+        if ($q !== '') {
+            $ql = '%' . $q . '%';
+            $where[] = '(name LIKE ? OR company LIKE ? OR generic_name LIKE ? OR composition LIKE ? OR barcode LIKE ? OR sku LIKE ?)';
+            array_push($vals, $ql, $ql, $ql, $ql, $ql, $ql);
+        }
+        if ($fcat !== '')    { $where[] = '(category=? OR dosage_form=?)'; $vals[] = $fcat; $vals[] = $fcat; }
+        if ($fstatus !== '') { $where[] = 'status=?'; $vals[] = $fstatus; }
+        $st = $pdo->prepare("SELECT * FROM medicines WHERE " . implode(' AND ', $where) . " ORDER BY name ASC");
+        $st->execute($vals);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $meds = $db->table('medicines');
+    usort($meds, fn($a, $b) => strcasecmp($a['name'], $b['name']));
+    if ($q !== '') {
+        $ql = strtolower($q);
+        $meds = array_values(array_filter($meds, fn($m) =>
+            str_contains(strtolower($m['name'] ?? ''), $ql) ||
+            str_contains(strtolower($m['company'] ?? ''), $ql) ||
+            str_contains(strtolower($m['generic_name'] ?? ''), $ql) ||
+            str_contains(strtolower($m['composition'] ?? ''), $ql) ||
+            str_contains(strtolower($m['barcode'] ?? ''), $ql) ||
+            str_contains(strtolower($m['sku'] ?? ''), $ql)
+        ));
+    }
+    if ($fcat !== '')    $meds = array_values(array_filter($meds, fn($m) => ($m['category'] ?? '') === $fcat || ($m['dosage_form'] ?? '') === $fcat));
+    if ($fstatus !== '') $meds = array_values(array_filter($meds, fn($m) => ($m['status'] ?? 'active') === $fstatus));
+    return $meds;
+}
+
+$q       = trim(get('q', ''));
+$fcat    = trim(get('fcat', ''));
+$fstatus = trim(get('fstatus', ''));
+
+// ── EXPORT CSV (Filtered, Formula-Injection Safe, No Internal Notes) ──
 if (get('action') === 'export_csv') {
-    $allMeds = $db->table('medicines');
-    usort($allMeds, fn($a, $b) => strcasecmp($a['name'], $b['name']));
+    $allMeds = _medFilteredAll($db, $q, $fcat, $fstatus);
+    $stMap   = _medStockMap($db);
     header('Content-Type: text/csv; charset=UTF-8');
     header('Content-Disposition: attachment; filename="medicines_export_' . date('Ymd') . '.csv"');
     echo "\xEF\xBB\xBF";
     $fp = fopen('php://output', 'w');
-    fputcsv($fp, ['name', 'generic_name', 'composition', 'strength', 'company', 'category', 'dosage_form', 'hsn_code', 'barcode', 'gst_percent', 'rack_location', 'min_stock', 'status', 'description', 'notes']);
+    fputcsv($fp, ['medicine_id', 'name', 'generic', 'composition', 'strength', 'manufacturer', 'dosage_form', 'hsn', 'gst', 'barcode', 'rack', 'current_stock', 'min_stock', 'status', 'description', 'created_at', 'updated_at']);
     foreach ($allMeds as $m) {
+        $mid = (int)($m['id'] ?? 0);
+        $bcSku = (string)($m['barcode'] ?? '');
+        if ($bcSku === '' && !empty($m['sku'])) $bcSku = (string)$m['sku'];
         fputcsv($fp, [
+            $mid,
             csvSafe($m['name'] ?? ''),
             csvSafe($m['generic_name'] ?? ''),
             csvSafe($m['composition'] ?? ''),
             csvSafe($m['strength'] ?? ''),
             csvSafe($m['company'] ?? ''),
-            csvSafe($m['category'] ?? ''),
             csvSafe($m['dosage_form'] ?? ''),
             csvSafe($m['hsn_code'] ?? ''),
-            csvSafe($m['barcode'] ?? ''),
             $m['gst_percent'] ?? 12,
+            csvSafe($bcSku),
             csvSafe($m['rack_location'] ?? ''),
+            (int)($stMap[$mid] ?? 0),
             (int)($m['min_stock'] ?? 10),
             csvSafe($m['status'] ?? 'active'),
             csvSafe($m['description'] ?? ''),
-            csvSafe($m['notes'] ?? ''),
+            csvSafe($m['created_at'] ?? ''),
+            csvSafe($m['updated_at'] ?? ''),
         ]);
     }
     fclose($fp);
     exit;
 }
 
-// ── EXPORT XLSX ───────────────────────────────────────────────────
+// ── EXPORT XLSX (Filtered, Formula-Injection Safe, No Internal Notes) ─
 if (get('action') === 'export_xlsx') {
-    $allMeds = $db->table('medicines');
-    usort($allMeds, fn($a, $b) => strcasecmp($a['name'], $b['name']));
-    $rows = [['Name', 'Generic Name', 'Composition', 'Strength', 'Manufacturer', 'Category', 'Dosage Form', 'HSN Code', 'Barcode', 'GST %', 'Rack', 'Min Stock', 'Status', 'Description', 'Notes']];
+    $allMeds = _medFilteredAll($db, $q, $fcat, $fstatus);
+    $stMap   = _medStockMap($db);
+    $rows = [['medicine_id', 'name', 'generic', 'composition', 'strength', 'manufacturer', 'dosage_form', 'hsn', 'gst', 'barcode', 'rack', 'current_stock', 'min_stock', 'status', 'description', 'created_at', 'updated_at']];
     foreach ($allMeds as $m) {
+        $mid = (int)($m['id'] ?? 0);
+        $bcSku = (string)($m['barcode'] ?? '');
+        if ($bcSku === '' && !empty($m['sku'])) $bcSku = (string)$m['sku'];
         $rows[] = [
-            $m['name'] ?? '',
-            $m['generic_name'] ?? '',
-            $m['composition'] ?? '',
-            $m['strength'] ?? '',
-            $m['company'] ?? '',
-            $m['category'] ?? '',
-            $m['dosage_form'] ?? '',
-            $m['hsn_code'] ?? '',
-            $m['barcode'] ?? '',
+            $mid,
+            csvSafe($m['name'] ?? ''),
+            csvSafe($m['generic_name'] ?? ''),
+            csvSafe($m['composition'] ?? ''),
+            csvSafe($m['strength'] ?? ''),
+            csvSafe($m['company'] ?? ''),
+            csvSafe($m['dosage_form'] ?? ''),
+            csvSafe($m['hsn_code'] ?? ''),
             $m['gst_percent'] ?? 12,
-            $m['rack_location'] ?? '',
+            csvSafe($bcSku),
+            csvSafe($m['rack_location'] ?? ''),
+            (int)($stMap[$mid] ?? 0),
             (int)($m['min_stock'] ?? 10),
-            $m['status'] ?? 'active',
-            $m['description'] ?? '',
-            $m['notes'] ?? '',
+            csvSafe($m['status'] ?? 'active'),
+            csvSafe($m['description'] ?? ''),
+            csvSafe($m['created_at'] ?? ''),
+            csvSafe($m['updated_at'] ?? ''),
         ];
     }
     $tmpXlsx = tempnam(sys_get_temp_dir(), 'drx') . '.xlsx';
@@ -566,8 +672,9 @@ $totalRegistered = (int)$db->count('medicines');
         <svg viewBox="0 0 12 8" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-left:2px"><polyline points="1 1 6 7 11 1"/></svg>
       </button>
       <div id="exportMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1.5px solid var(--navy);border-radius:var(--rl);box-shadow:0 6px 20px rgba(10,35,66,.13);z-index:9999;min-width:165px;overflow:hidden">
-        <a href="index.php?p=medicines&amp;action=export_csv" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none;border-bottom:1px solid var(--g2)">Export as CSV</a>
-        <a href="index.php?p=medicines&amp;action=export_xlsx" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none">Export as Excel (.xlsx)</a>
+        <?php $expQs = '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus); ?>
+        <a href="index.php?p=medicines&amp;action=export_csv<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none;border-bottom:1px solid var(--g2)">Export as CSV</a>
+        <a href="index.php?p=medicines&amp;action=export_xlsx<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none">Export as Excel (.xlsx)</a>
       </div>
     </div>
     <button type="button" class="btn btn-ghost" onclick="toggleImport()" id="importToggleBtn">
@@ -767,6 +874,12 @@ $totalRegistered = (int)$db->count('medicines');
         <?= csrfField() ?><input type="hidden" name="action" value="<?= $edit ? 'edit' : 'add' ?>">
         <?php if ($edit): ?><input type="hidden" name="id" value="<?= (int)$edit['id'] ?>"><?php endif; ?>
         <?php foreach ($errors as $er): ?><div class="alert alert-danger" role="alert"><span class="alert-body"><?= e($er) ?></span></div><?php endforeach; ?>
+        <?php if (!empty($dupVariantWarn)): ?>
+          <label class="flex items-center gap-2 mb-2 text-sm fw-600" style="cursor:pointer">
+            <input type="checkbox" name="confirm_duplicate" value="1">
+            <span>Confirm save anyway (allow identical variant)</span>
+          </label>
+        <?php endif; ?>
 
         <div class="med-sec-hdr">1. Basic Information</div>
         <div class="form-row-2">
@@ -809,8 +922,9 @@ $totalRegistered = (int)$db->count('medicines');
         </div>
 
         <div class="med-sec-hdr">3. Inventory Identification</div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label" for="mBar">Barcode / SKU</label><input class="form-control" id="mBar" type="text" name="barcode" value="<?= e($edit['barcode'] ?? post('barcode')) ?>" placeholder="Scan or enter barcode"></div>
+        <div class="form-row-3">
+          <div class="form-group"><label class="form-label" for="mBar">Barcode</label><input class="form-control" id="mBar" type="text" name="barcode" value="<?= e($edit['barcode'] ?? post('barcode')) ?>" placeholder="Scan or enter barcode"></div>
+          <div class="form-group"><label class="form-label" for="mSku">SKU</label><input class="form-control" id="mSku" type="text" name="sku" value="<?= e($edit['sku'] ?? post('sku')) ?>" placeholder="e.g. PCM-500-TAB"></div>
           <div class="form-group"><label class="form-label" for="mMin">Minimum Stock Level</label><input class="form-control" id="mMin" type="number" min="0" name="min_stock" value="<?= (int)($edit['min_stock'] ?? post('min_stock', 10)) ?>"></div>
         </div>
         <div class="form-row-2">

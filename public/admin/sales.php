@@ -129,8 +129,8 @@ adminHeader('New Sale / POS', 'sales');
             <select class="form-control" name="medicine_id" id="medicine_id" onchange="loadBatches()" required data-searchable data-placeholder="Search name, generic, composition or barcode">
               <option value="">— Select —</option>
               <?php foreach ($medicines as $m):
-                $mSearch = trim(implode(' ', array_filter([$m['name'] ?? '', $m['generic_name'] ?? '', $m['composition'] ?? '', $m['strength'] ?? '', $m['company'] ?? '', $m['barcode'] ?? ''])));
-                $mLabel  = $m['name'] . (!empty($m['strength']) ? ' (' . $m['strength'] . ')' : '');
+                $mSearch = medVariantSearchText($m);
+                $mLabel  = medVariantLabel($m);
               ?>
                 <option value="<?= (int)$m['id'] ?>" data-search="<?= e($mSearch) ?>"><?= e($mLabel) ?></option>
               <?php endforeach; ?>
