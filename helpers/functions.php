@@ -131,14 +131,52 @@ function paginate(array $items, int $page, int $per = 25): array {
     return ['items' => array_slice($items, ($page-1)*$per, $per), 'total'=>$total, 'pages'=>$pages, 'current'=>$page];
 }
 function pagerHtml(array $pag, string $baseUrl): string {
-    if ($pag['pages'] <= 1) return '';
-    $h = '<div class="pager">';
-    $h .= $pag['current'] > 1 ? '<a href="'.$baseUrl.'&page='.($pag['current']-1).'">&lsaquo;</a>' : '<span class="off">&lsaquo;</span>';
-    for ($i=1; $i<=$pag['pages']; $i++) {
-        $h .= $i===$pag['current'] ? '<span class="on">'.$i.'</span>' : '<a href="'.$baseUrl.'&page='.$i.'">'.$i.'</a>';
+    $pages   = max(1, (int)($pag['pages'] ?? 1));
+    $current = max(1, min($pages, (int)($pag['current'] ?? ($pag['page'] ?? 1))));
+    if ($pages <= 1) return '';
+
+    $sep = str_contains($baseUrl, '?') ? '&' : '?';
+    $mkUrl = fn(int $p): string => $baseUrl . $sep . 'page=' . $p;
+
+    $h = '<nav class="pager" aria-label="Pagination">';
+    if ($current > 1) {
+        $h .= '<a href="' . $mkUrl($current - 1) . '" class="pager-nav" aria-label="Previous page">&lsaquo; Previous</a>';
+    } else {
+        $h .= '<span class="pager-nav off" aria-disabled="true">&lsaquo; Previous</span>';
     }
-    $h .= $pag['current'] < $pag['pages'] ? '<a href="'.$baseUrl.'&page='.($pag['current']+1).'">&rsaquo;</a>' : '<span class="off">&rsaquo;</span>';
-    return $h . '</div>';
+
+    // Build compact window with ellipsis: [1] ... [c-1] [c] [c+1] ... [pages]
+    $show = [1 => true, $pages => true];
+    for ($i = max(1, $current - 1); $i <= min($pages, $current + 1); $i++) {
+        $show[$i] = true;
+    }
+    if ($current <= 3) {
+        for ($i = 1; $i <= min($pages, 4); $i++) $show[$i] = true;
+    }
+    if ($current >= $pages - 2) {
+        for ($i = max(1, $pages - 3); $i <= $pages; $i++) $show[$i] = true;
+    }
+    ksort($show);
+
+    $prev = 0;
+    foreach (array_keys($show) as $p) {
+        if ($prev > 0 && $p - $prev > 1) {
+            $h .= '<span class="pager-ellipsis" aria-hidden="true">&hellip;</span>';
+        }
+        if ($p === $current) {
+            $h .= '<span class="on" aria-current="page">' . $p . '</span>';
+        } else {
+            $h .= '<a href="' . $mkUrl($p) . '" aria-label="Page ' . $p . '">' . $p . '</a>';
+        }
+        $prev = $p;
+    }
+
+    if ($current < $pages) {
+        $h .= '<a href="' . $mkUrl($current + 1) . '" class="pager-nav" aria-label="Next page">Next &rsaquo;</a>';
+    } else {
+        $h .= '<span class="pager-nav off" aria-disabled="true">Next &rsaquo;</span>';
+    }
+    return $h . '</nav>';
 }
 
 /* ── CSRF ── */

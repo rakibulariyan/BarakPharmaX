@@ -592,9 +592,12 @@ if (get('action') === 'export_xlsx') {
 }
 
 // ── FILTER & PAGINATE LIST ────────────────────────────────────────
-$q       = trim(get('q', ''));
-$fcat    = trim(get('fcat', ''));
-$fstatus = trim(get('fstatus', ''));
+$rawQ    = get('q', get('search', ''));
+$q       = trim((string)preg_replace('/\s+/', ' ', (string)$rawQ));
+$fcat    = trim((string)get('fcat', get('category', '')));
+$fstatus = trim((string)get('fstatus', get('status', '')));
+$perPage = getInt('per_page', 25);
+if (!in_array($perPage, [25, 50, 100], true)) $perPage = 25;
 $page    = max(1, getInt('page', 1));
 
 if ($db instanceof MySQLDB) {
@@ -603,36 +606,31 @@ if ($db instanceof MySQLDB) {
     $vals  = [];
     if ($q !== '') {
         $ql = '%' . $q . '%';
-        $where[] = '(name LIKE ? OR company LIKE ? OR generic_name LIKE ? OR composition LIKE ? OR barcode LIKE ?)';
-        array_push($vals, $ql, $ql, $ql, $ql, $ql);
+        $where[] = '(name LIKE ? OR generic_name LIKE ? OR composition LIKE ? OR strength LIKE ? OR company LIKE ? OR barcode LIKE ? OR sku LIKE ? OR hsn_code LIKE ?)';
+        array_push($vals, $ql, $ql, $ql, $ql, $ql, $ql, $ql, $ql);
     }
-    if ($fcat !== '')    { $where[] = 'category=?'; $vals[] = $fcat; }
+    if ($fcat !== '')    { $where[] = '(category=? OR dosage_form=?)'; $vals[] = $fcat; $vals[] = $fcat; }
     if ($fstatus !== '') { $where[] = 'status=?';   $vals[] = $fstatus; }
     $whereSQL = implode(' AND ', $where);
     $cntSt = $pdo->prepare("SELECT COUNT(*) FROM medicines WHERE {$whereSQL}");
     $cntSt->execute($vals);
     $total  = (int)$cntSt->fetchColumn();
-    $offset = ($page - 1) * PER_PAGE;
-    $st = $pdo->prepare("SELECT * FROM medicines WHERE {$whereSQL} ORDER BY name ASC LIMIT " . PER_PAGE . " OFFSET {$offset}");
-    $st->execute($vals);
-    $meds = $st->fetchAll();
-    $pag  = ['items' => $meds, 'total' => $total, 'pages' => (int)ceil($total / PER_PAGE), 'page' => $page, 'per_page' => PER_PAGE];
-} else {
-    $meds = $db->table('medicines');
-    usort($meds, fn($a, $b) => strcasecmp($a['name'], $b['name']));
-    if ($q !== '') {
-        $ql = strtolower($q);
-        $meds = array_values(array_filter($meds, fn($m) =>
-            str_contains(strtolower($m['name'] ?? ''), $ql) ||
-            str_contains(strtolower($m['company'] ?? ''), $ql) ||
-            str_contains(strtolower($m['generic_name'] ?? ''), $ql) ||
-            str_contains(strtolower($m['composition'] ?? ''), $ql) ||
-            str_contains(strtolower($m['barcode'] ?? ''), $ql)
-        ));
+    $pages  = max(1, (int)ceil($total / $perPage));
+    if ($page > $pages) $page = $pages;
+    $offset = ($page - 1) * $perPage;
+    $st = $pdo->prepare("SELECT * FROM medicines WHERE {$whereSQL} ORDER BY name ASC, id ASC LIMIT ? OFFSET ?");
+    foreach ($vals as $idx => $v) {
+        $st->bindValue($idx + 1, $v);
     }
-    if ($fcat !== '')    $meds = array_values(array_filter($meds, fn($m) => ($m['category'] ?? '') === $fcat));
-    if ($fstatus !== '') $meds = array_values(array_filter($meds, fn($m) => ($m['status'] ?? 'active') === $fstatus));
-    $pag = paginate($meds, $page, PER_PAGE);
+    $st->bindValue(count($vals) + 1, $perPage, PDO::PARAM_INT);
+    $st->bindValue(count($vals) + 2, $offset, PDO::PARAM_INT);
+    $st->execute();
+    $meds = $st->fetchAll(PDO::FETCH_ASSOC);
+    $pag  = ['items' => $meds, 'total' => $total, 'pages' => $pages, 'current' => $page, 'per_page' => $perPage];
+} else {
+    $meds = _medFilteredAll($db, $q, $fcat, $fstatus);
+    $pag = paginate($meds, $page, $perPage);
+    $pag['per_page'] = $perPage;
 }
 
 $edit = null;
@@ -644,15 +642,120 @@ if (!empty($_SESSION['med_import']) && empty($importPreview)) {
     $importSummary = $_SESSION['med_import_summary'] ?? null;
 }
 
-// Compute valid inventory stock per medicine from batches
+// Compute valid inventory stock ONLY for medicines on the current page (aggregated SQL)
 $medStockMap = [];
 $todayStr = date('Y-m-d');
-foreach ($db->table('batches') as $bx) {
-    $qty = (int)($bx['quantity'] ?? 0);
-    if ($qty > 0 && (($bx['expiry_date'] ?? '') === '' || ($bx['expiry_date'] ?? '') >= $todayStr)) {
-        $bmid = (int)($bx['medicine_id'] ?? 0);
-        $medStockMap[$bmid] = ($medStockMap[$bmid] ?? 0) + $qty;
+$pageIds = array_values(array_filter(array_map(fn($m) => (int)($m['id'] ?? 0), $pag['items'])));
+if (!empty($pageIds)) {
+    if ($db instanceof MySQLDB) {
+        $ph = implode(',', array_fill(0, count($pageIds), '?'));
+        $stStk = $db->pdo()->prepare("
+            SELECT medicine_id, COALESCE(SUM(quantity), 0) AS stock
+            FROM batches
+            WHERE medicine_id IN ({$ph})
+              AND quantity > 0
+              AND (expiry_date IS NULL OR expiry_date >= ?)
+            GROUP BY medicine_id
+        ");
+        foreach ($pageIds as $i => $pidVal) {
+            $stStk->bindValue($i + 1, $pidVal, PDO::PARAM_INT);
+        }
+        $stStk->bindValue(count($pageIds) + 1, $todayStr);
+        $stStk->execute();
+        foreach ($stStk->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+            $medStockMap[(int)$sr['medicine_id']] = (int)$sr['stock'];
+        }
+    } else {
+        $idSet = array_flip($pageIds);
+        foreach ($db->table('batches') as $bx) {
+            $bmid = (int)($bx['medicine_id'] ?? 0);
+            if (!isset($idSet[$bmid])) continue;
+            $qty = (int)($bx['quantity'] ?? 0);
+            if ($qty > 0 && (($bx['expiry_date'] ?? '') === '' || ($bx['expiry_date'] ?? '') >= $todayStr)) {
+                $medStockMap[$bmid] = ($medStockMap[$bmid] ?? 0) + $qty;
+            }
+        }
     }
+}
+
+function _renderMedicineRowsHtml(array $items, array $medStockMap): string {
+    ob_start();
+    foreach ($items as $m):
+        $mid      = (int)$m['id'];
+        $stock    = $medStockMap[$mid] ?? 0;
+        $minStk   = (int)($m['min_stock'] ?? 10);
+        $isActive = ($m['status'] ?? 'active') === 'active';
+        $compStr  = trim(($m['composition'] ?? '') . (!empty($m['strength']) ? ' (' . $m['strength'] . ')' : ''));
+        $formLbl  = $m['dosage_form'] ?: ($m['category'] ?? '');
+        $bcVal    = trim((string)($m['barcode'] ?? ''));
+    ?>
+      <tr>
+        <td class="med-col-sticky">
+          <div class="fw-600 med-wrap-cell"><?= e($m['name']) ?></div>
+          <?php if (!empty($m['description'])): ?>
+            <div class="text-xs text-muted med-desc-cell" title="<?= e($m['description']) ?>"><?= e($m['description']) ?></div>
+          <?php endif; ?>
+        </td>
+        <td class="text-sm med-wrap-cell"><?= e($m['generic_name'] ?: '—') ?></td>
+        <td class="text-sm med-wrap-cell"><?= e($compStr ?: '—') ?></td>
+        <td class="text-sm med-wrap-cell"><?= e($m['company'] ?: '—') ?></td>
+        <td><?php if ($formLbl !== ''): ?><span class="chip chip-blue"><?= e($formLbl) ?></span><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
+        <td class="text-sm tr"><?= e($m['gst_percent'] ?? 0) ?>%</td>
+        <td class="text-xs"><?php if ($bcVal !== ''): ?><span class="med-barcode"><?= e($bcVal) ?></span><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
+        <td class="text-sm text-muted"><?= e($m['rack_location'] ?: '—') ?></td>
+        <td>
+          <?php if ($stock <= 0): ?>
+            <span class="chip chip-red"><span aria-hidden="true">&#x25CF;</span> Out of Stock</span>
+          <?php elseif ($stock <= $minStk): ?>
+            <span class="chip chip-orange"><span aria-hidden="true">&#x25B2;</span> Low: <?= $stock ?></span>
+            <div class="text-xs text-muted" style="margin-top:2px">Min: <?= $minStk ?></div>
+          <?php else: ?>
+            <span class="chip chip-green"><span aria-hidden="true">&#x25CF;</span> <?= $stock ?> in stock</span>
+          <?php endif; ?>
+        </td>
+        <td><span class="chip <?= $isActive ? 'chip-green' : 'chip-gray' ?>"><span aria-hidden="true"><?= $isActive ? '&#x25CF;' : '&#x25CB;' ?></span> <?= $isActive ? 'Active' : 'Inactive' ?></span></td>
+        <td class="tr">
+          <div class="med-actions-group">
+            <a href="index.php?p=medicines&amp;action=edit&amp;id=<?= $mid ?>" class="btn btn-ghost btn-sm" aria-label="Edit <?= e($m['name']) ?>">Edit</a>
+            <form method="POST" style="display:inline">
+              <?= csrfField() ?><input type="hidden" name="action" value="toggle_status"><input type="hidden" name="id" value="<?= $mid ?>">
+              <button type="submit" class="btn btn-ghost btn-sm" aria-label="<?= $isActive ? 'Archive' : 'Activate' ?> <?= e($m['name']) ?>"><?= $isActive ? 'Archive' : 'Activate' ?></button>
+            </form>
+            <form method="POST" style="display:inline">
+              <?= csrfField() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= $mid ?>">
+              <button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?= e($m['name']) ?>&quot;?" aria-label="Delete <?= e($m['name']) ?>">Delete</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+    <?php endforeach;
+    return ob_get_clean();
+}
+
+// ── LIVE AJAX SEARCH ENDPOINT ─────────────────────────────────────
+if (get('ajax') === '1') {
+    header('Content-Type: application/json; charset=utf-8');
+    $totalRec = (int)$pag['total'];
+    $startRec = $totalRec > 0 ? (($pag['current'] - 1) * $perPage + 1) : 0;
+    $endRec   = min($totalRec, $pag['current'] * $perPage);
+    $basePgUrl = 'index.php?p=medicines&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus) . '&per_page=' . $perPage;
+    echo json_encode([
+        'ok'          => true,
+        'q'           => $q,
+        'fcat'        => $fcat,
+        'fstatus'     => $fstatus,
+        'total'       => $totalRec,
+        'page'        => (int)$pag['current'],
+        'pages'       => (int)$pag['pages'],
+        'per_page'    => $perPage,
+        'start_rec'   => $startRec,
+        'end_rec'     => $endRec,
+        'empty'       => empty($pag['items']),
+        'tbody_html'  => _renderMedicineRowsHtml($pag['items'], $medStockMap),
+        'pager_html'  => pagerHtml($pag, $basePgUrl),
+        'export_qs'   => '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus),
+    ]);
+    exit;
 }
 
 adminHeader('Medicines', 'medicines');
@@ -673,8 +776,8 @@ $totalRegistered = (int)$db->count('medicines');
       </button>
       <div id="exportMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1.5px solid var(--navy);border-radius:var(--rl);box-shadow:0 6px 20px rgba(10,35,66,.13);z-index:9999;min-width:165px;overflow:hidden">
         <?php $expQs = '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus); ?>
-        <a href="index.php?p=medicines&amp;action=export_csv<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none;border-bottom:1px solid var(--g2)">Export as CSV</a>
-        <a href="index.php?p=medicines&amp;action=export_xlsx<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none">Export as Excel (.xlsx)</a>
+        <a id="medExportCsvLink" href="index.php?p=medicines&amp;action=export_csv<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none;border-bottom:1px solid var(--g2)">Export as CSV</a>
+        <a id="medExportXlsxLink" href="index.php?p=medicines&amp;action=export_xlsx<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none">Export as Excel (.xlsx)</a>
       </div>
     </div>
     <button type="button" class="btn btn-ghost" onclick="toggleImport()" id="importToggleBtn">
@@ -751,57 +854,61 @@ $totalRegistered = (int)$db->count('medicines');
   </div>
 </div>
 
-<!-- ── Compact Search & Filter Toolbar ── -->
+<!-- ── Live Search & Automatic Filter Toolbar ── -->
 <div class="card mb-2">
   <div class="card-body" style="padding:10px 16px">
-    <form method="GET" class="med-toolbar">
+    <form method="GET" class="med-toolbar" id="medFilterForm" onsubmit="return false">
       <input type="hidden" name="p" value="medicines">
-      <div class="search-bar">
+      <input type="hidden" name="per_page" id="medPerPageHidden" value="<?= (int)$perPage ?>">
+      <div class="med-search-box">
+        <i class="fa-solid fa-magnifying-glass med-search-ico" aria-hidden="true"></i>
         <label for="lsearch" class="visually-hidden">Search medicines</label>
-        <input type="text" name="q" id="lsearch" value="<?= e($q) ?>" placeholder="Search name, generic, composition, manufacturer or barcode...">
+        <input type="text" class="form-control" name="q" id="lsearch" value="<?= e($q) ?>" placeholder="Search name, generic, composition, strength, manufacturer, barcode or HSN..." autocomplete="off">
+        <button type="button" id="medClearSearch" class="med-search-clear<?= $q !== '' ? ' visible' : '' ?>" aria-label="Clear search" title="Clear search">&#x2715;</button>
       </div>
-      <select class="form-control" name="fcat" aria-label="Filter by category" style="width:auto;min-width:145px">
+      <select class="form-control" name="fcat" id="medFilterCat" aria-label="Filter by category" style="width:auto;min-width:145px">
         <option value="">All Categories</option>
         <?php foreach ($cats as $c): ?><option value="<?= e($c) ?>" <?= $fcat === $c ? 'selected' : '' ?>><?= e($c) ?></option><?php endforeach; ?>
       </select>
-      <select class="form-control" name="fstatus" aria-label="Filter by status" style="width:auto;min-width:120px">
+      <select class="form-control" name="fstatus" id="medFilterStatus" aria-label="Filter by status" style="width:auto;min-width:120px">
         <option value="">All Status</option>
         <option value="active" <?= $fstatus === 'active' ? 'selected' : '' ?>>Active</option>
         <option value="inactive" <?= $fstatus === 'inactive' ? 'selected' : '' ?>>Inactive</option>
       </select>
-      <button type="submit" class="btn btn-primary btn-sm">Filter</button>
-      <?php if ($q !== '' || $fcat !== '' || $fstatus !== ''): ?>
-        <a href="index.php?p=medicines" class="btn btn-ghost btn-sm">Clear</a>
-      <?php endif; ?>
+      <span id="medSearchSpinner" class="chip chip-blue" style="display:none"><i class="fa-solid fa-spinner fa-spin me-1"></i> Searching...</span>
+      <button type="button" id="medClearAllBtn" class="btn btn-ghost btn-sm" style="<?= ($q !== '' || $fcat !== '' || $fstatus !== '') ? '' : 'display:none' ?>">Clear Filters</button>
     </form>
   </div>
+</div>
+
+<div id="medLiveStatus" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+<div id="medAjaxError" class="alert alert-danger mb-2" role="alert" style="display:none">
+  <span class="alert-body" id="medAjaxErrorText">Unable to load medicines. Please try again.</span>
+  <button type="button" class="alert-close" aria-label="Close error" onclick="this.parentElement.style.display='none'">&#x2715;</button>
 </div>
 
 <!-- ── Medicines Master Table ── -->
 <div class="card">
   <div class="card-hdr">
     <div class="card-title">Medicine Master List</div>
-    <span class="text-sm text-muted"><?= (int)$pag['total'] ?> result(s)</span>
+    <span class="text-sm text-muted" id="medHeaderCount"><?= number_format((int)$pag['total']) ?> result(s)</span>
   </div>
-  <div class="card-body p0">
-    <?php if (empty($pag['items'])): ?>
-      <div class="empty-state" style="padding:36px 20px">
-        <p>No medicines match your current filter. Add a new medicine or clear filters.</p>
-        <?php if ($q === '' && $fcat === '' && $fstatus === ''): ?>
-          <button type="button" class="btn btn-primary btn-sm" onclick="openModal('mModal')">+ Add Medicine</button>
-        <?php endif; ?>
-      </div>
-    <?php else: ?>
-      <div class="table-wrap">
-        <table class="tbl" id="lsearchTbl">
+  <div class="card-body p0" id="medListBody">
+    <div id="medEmptyState" class="empty-state" style="padding:36px 20px;<?= empty($pag['items']) ? '' : 'display:none' ?>">
+      <p>No medicines found matching your search.</p>
+      <button type="button" class="btn btn-primary btn-sm" id="medEmptyClearBtn">Clear Search</button>
+    </div>
+    <div id="medTableSection" style="<?= empty($pag['items']) ? 'display:none' : '' ?>">
+      <div class="table-wrap med-table-wrap" id="medTableWrap">
+        <table class="tbl med-master-tbl" id="lsearchTbl">
           <thead>
             <tr>
-              <th>Medicine Name</th>
+              <th class="med-col-sticky">Medicine Name</th>
               <th>Generic</th>
               <th>Composition / Strength</th>
               <th>Manufacturer</th>
               <th>Dosage Form</th>
-              <th>GST</th>
+              <th class="tr">GST</th>
               <th>Barcode</th>
               <th>Rack</th>
               <th>Current Stock</th>
@@ -809,56 +916,35 @@ $totalRegistered = (int)$db->count('medicines');
               <th class="tr">Actions</th>
             </tr>
           </thead>
-          <tbody>
-          <?php foreach ($pag['items'] as $m):
-            $mid      = (int)$m['id'];
-            $stock    = $medStockMap[$mid] ?? 0;
-            $minStk   = (int)($m['min_stock'] ?? 10);
-            $isActive = ($m['status'] ?? 'active') === 'active';
-            $compStr  = trim(($m['composition'] ?? '') . (!empty($m['strength']) ? ' (' . $m['strength'] . ')' : ''));
-            $formLbl  = $m['dosage_form'] ?: ($m['category'] ?? '');
-          ?>
-            <tr>
-              <td>
-                <div class="fw-600"><?= e($m['name']) ?></div>
-                <?php if (!empty($m['description'])): ?>
-                  <div class="text-xs text-muted truncate" style="max-width:190px"><?= e($m['description']) ?></div>
-                <?php endif; ?>
-              </td>
-              <td class="text-sm"><?= e($m['generic_name'] ?: '—') ?></td>
-              <td class="text-sm"><?= e($compStr ?: '—') ?></td>
-              <td class="text-sm"><?= e($m['company'] ?: '—') ?></td>
-              <td><?php if ($formLbl !== ''): ?><span class="chip chip-blue"><?= e($formLbl) ?></span><?php else: ?>—<?php endif; ?></td>
-              <td class="text-sm"><?= e($m['gst_percent'] ?? 0) ?>%</td>
-              <td class="text-xs mono"><?= e($m['barcode'] ?: '—') ?></td>
-              <td class="text-sm text-muted"><?= e($m['rack_location'] ?: '—') ?></td>
-              <td>
-                <?= stockChip($stock) ?>
-                <?php if ($stock > 0 && $stock <= $minStk): ?>
-                  <div class="text-xs" style="color:var(--orange)">Min: <?= $minStk ?></div>
-                <?php endif; ?>
-              </td>
-              <td><span class="chip <?= $isActive ? 'chip-green' : 'chip-gray' ?>"><?= $isActive ? 'Active' : 'Inactive' ?></span></td>
-              <td class="tr">
-                <div class="flex gap-1 justify-end">
-                  <a href="index.php?p=medicines&amp;action=edit&amp;id=<?= $mid ?>" class="btn btn-ghost btn-sm">Edit</a>
-                  <form method="POST" style="display:inline">
-                    <?= csrfField() ?><input type="hidden" name="action" value="toggle_status"><input type="hidden" name="id" value="<?= $mid ?>">
-                    <button type="submit" class="btn btn-ghost btn-sm"><?= $isActive ? 'Archive' : 'Activate' ?></button>
-                  </form>
-                  <form method="POST" style="display:inline">
-                    <?= csrfField() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= $mid ?>">
-                    <button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?= e($m['name']) ?>&quot;?">Delete</button>
-                  </form>
-                </div>
-              </td>
-            </tr>
-          <?php endforeach; ?>
+          <tbody id="medTbody">
+          <?= _renderMedicineRowsHtml($pag['items'], $medStockMap) ?>
           </tbody>
         </table>
       </div>
-      <?= pagerHtml($pag, 'index.php?p=medicines&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus)) ?>
-    <?php endif; ?>
+      <?php
+        $totalRec = (int)$pag['total'];
+        $startRec = $totalRec > 0 ? (($pag['current'] - 1) * $perPage + 1) : 0;
+        $endRec   = min($totalRec, $pag['current'] * $perPage);
+        $basePgUrl = 'index.php?p=medicines&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus) . '&per_page=' . $perPage;
+      ?>
+      <div class="med-pager-bar" id="medPagerBar">
+        <div class="med-pager-meta">
+          <span class="text-sm text-muted" id="medSummaryText">Showing <strong><?= number_format($startRec) ?>&ndash;<?= number_format($endRec) ?></strong> of <strong><?= number_format($totalRec) ?></strong> medicines</span>
+          <div class="med-pagesize-form">
+            <label for="medPerPage" class="text-xs text-muted">Show</label>
+            <select id="medPerPage" name="per_page" class="form-control form-control-sm" aria-label="Records per page">
+              <?php foreach ([25, 50, 100] as $psOpt): ?>
+                <option value="<?= $psOpt ?>" <?= $perPage === $psOpt ? 'selected' : '' ?>><?= $psOpt ?></option>
+              <?php endforeach; ?>
+            </select>
+            <span class="text-xs text-muted">per page</span>
+          </div>
+        </div>
+        <div class="med-pager-controls" id="medPagerControls">
+          <?= pagerHtml($pag, $basePgUrl) ?>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1009,6 +1095,202 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     if (typeof _origCloseMed === 'function') _origCloseMed(id);
   };
+
+  // ── Live AJAX Search, Auto-Filtering & Pagination (300ms Debounce + AbortController) ──
+  var searchInput   = document.getElementById('lsearch');
+  var clearSearchBtn= document.getElementById('medClearSearch');
+  var clearAllBtn   = document.getElementById('medClearAllBtn');
+  var emptyClearBtn = document.getElementById('medEmptyClearBtn');
+  var catSel        = document.getElementById('medFilterCat');
+  var statusSel     = document.getElementById('medFilterStatus');
+  var perPageSel    = document.getElementById('medPerPage');
+  var spinner       = document.getElementById('medSearchSpinner');
+  var liveRegion    = document.getElementById('medLiveStatus');
+  var errBanner     = document.getElementById('medAjaxError');
+  var errText       = document.getElementById('medAjaxErrorText');
+  var tblWrap       = document.getElementById('medTableWrap');
+  var tblSection    = document.getElementById('medTableSection');
+  var emptyState    = document.getElementById('medEmptyState');
+  var tbody         = document.getElementById('medTbody');
+  var pagerControls = document.getElementById('medPagerControls');
+  var summaryText   = document.getElementById('medSummaryText');
+  var headerCount   = document.getElementById('medHeaderCount');
+
+  var debounceTimer = null;
+  var activeAbort   = null;
+  var reqSeq        = 0;
+  var lastKey       = '';
+
+  function currentFilterState(pageOverride) {
+    var qVal = (searchInput ? searchInput.value : '').replace(/\s+/g, ' ').trim();
+    var cVal = catSel ? catSel.value : '';
+    var sVal = statusSel ? statusSel.value : '';
+    var ppVal= perPageSel ? parseInt(perPageSel.value || '25', 10) : 25;
+    var pgVal= pageOverride || 1;
+    return { q: qVal, fcat: cVal, fstatus: sVal, per_page: ppVal, page: pgVal };
+  }
+
+  function updateClearButtons(st) {
+    if (clearSearchBtn) clearSearchBtn.classList.toggle('visible', (searchInput ? searchInput.value.length > 0 : false));
+    if (clearAllBtn) clearAllBtn.style.display = (st.q !== '' || st.fcat !== '' || st.fstatus !== '') ? '' : 'none';
+  }
+
+  function setLoadingState(on) {
+    if (spinner) spinner.style.display = on ? 'inline-flex' : 'none';
+    if (tblWrap) tblWrap.classList.toggle('med-tbl-loading', on);
+  }
+
+  function fetchMedicines(st, pushHistory) {
+    var key = JSON.stringify(st);
+    if (key === lastKey && !pushHistory) return;
+    lastKey = key;
+
+    if (activeAbort && typeof activeAbort.abort === 'function') {
+      activeAbort.abort();
+    }
+    activeAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var mySeq = ++reqSeq;
+
+    setLoadingState(true);
+    if (errBanner) errBanner.style.display = 'none';
+
+    var qs = new URLSearchParams({
+      p: 'medicines',
+      q: st.q,
+      fcat: st.fcat,
+      fstatus: st.fstatus,
+      per_page: String(st.per_page),
+      page: String(st.page),
+      ajax: '1'
+    });
+
+    var fetchOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+    if (activeAbort) fetchOpts.signal = activeAbort.signal;
+
+    fetch('index.php?' + qs.toString(), fetchOpts)
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (res) {
+        if (mySeq !== reqSeq) return; // Ignore outdated response
+        setLoadingState(false);
+
+        if (!res || !res.ok) {
+          throw new Error((res && res.error) ? res.error : 'Invalid server response');
+        }
+
+        // Sync URL without reload
+        var urlQs = new URLSearchParams({ p: 'medicines' });
+        if (res.q) urlQs.set('q', res.q);
+        if (res.fcat) urlQs.set('fcat', res.fcat);
+        if (res.fstatus) urlQs.set('fstatus', res.fstatus);
+        if (res.per_page !== 25) urlQs.set('per_page', String(res.per_page));
+        if (res.page > 1) urlQs.set('page', String(res.page));
+        var nextUrl = 'index.php?' + urlQs.toString();
+        if (pushHistory) window.history.pushState(st, '', nextUrl);
+        else window.history.replaceState(st, '', nextUrl);
+
+        // Sync Export links
+        var csvLnk = document.getElementById('medExportCsvLink');
+        var xlsxLnk = document.getElementById('medExportXlsxLink');
+        if (csvLnk) csvLnk.href = 'index.php?p=medicines&action=export_csv' + (res.export_qs || '');
+        if (xlsxLnk) xlsxLnk.href = 'index.php?p=medicines&action=export_xlsx' + (res.export_qs || '');
+
+        if (headerCount) headerCount.textContent = Number(res.total).toLocaleString() + ' result(s)';
+
+        if (res.empty) {
+          if (tblSection) tblSection.style.display = 'none';
+          if (emptyState) emptyState.style.display = '';
+          if (tbody) tbody.innerHTML = '';
+          if (pagerControls) pagerControls.innerHTML = '';
+        } else {
+          if (emptyState) emptyState.style.display = 'none';
+          if (tblSection) tblSection.style.display = '';
+          if (tbody) tbody.innerHTML = res.tbody_html;
+          if (pagerControls) pagerControls.innerHTML = res.pager_html || '';
+          if (summaryText) {
+            summaryText.innerHTML = 'Showing <strong>' + Number(res.start_rec).toLocaleString() + '&ndash;' + Number(res.end_rec).toLocaleString() + '</strong> of <strong>' + Number(res.total).toLocaleString() + '</strong> medicines';
+          }
+        }
+        if (liveRegion) liveRegion.textContent = res.total + ' medicines found.';
+      })
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        if (mySeq !== reqSeq) return;
+        setLoadingState(false);
+        if (errBanner && errText) {
+          errText.textContent = 'Search request failed. Please check your connection and try again.';
+          errBanner.style.display = '';
+        }
+      });
+  }
+
+  if (searchInput) {
+    lastKey = JSON.stringify(currentFilterState(<?= (int)$pag['current'] ?>));
+    searchInput.addEventListener('input', function () {
+      var st = currentFilterState(1);
+      updateClearButtons(st);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(function () {
+        fetchMedicines(st, true);
+      }, 300);
+    });
+  }
+
+  [catSel, statusSel, perPageSel].forEach(function (el) {
+    if (!el) return;
+    el.addEventListener('change', function () {
+      var st = currentFilterState(1);
+      updateClearButtons(st);
+      fetchMedicines(st, true);
+    });
+  });
+
+  function clearOnlySearch() {
+    if (searchInput) searchInput.value = '';
+    var st = currentFilterState(1);
+    updateClearButtons(st);
+    fetchMedicines(st, true);
+    if (searchInput) searchInput.focus();
+  }
+
+  function clearAllFilters() {
+    if (searchInput) searchInput.value = '';
+    if (catSel) catSel.value = '';
+    if (statusSel) statusSel.value = '';
+    var st = currentFilterState(1);
+    updateClearButtons(st);
+    fetchMedicines(st, true);
+  }
+
+  if (clearSearchBtn) clearSearchBtn.addEventListener('click', clearOnlySearch);
+  if (emptyClearBtn)  emptyClearBtn.addEventListener('click', clearAllFilters);
+  if (clearAllBtn)    clearAllBtn.addEventListener('click', clearAllFilters);
+
+  if (pagerControls) {
+    pagerControls.addEventListener('click', function (e) {
+      var a = e.target.closest('a');
+      if (!a) return;
+      e.preventDefault();
+      var u = new URL(a.href, window.location.href);
+      var targetPg = parseInt(u.searchParams.get('page') || '1', 10);
+      var st = currentFilterState(targetPg);
+      fetchMedicines(st, true);
+    });
+  }
+
+  window.addEventListener('popstate', function (e) {
+    var u = new URL(window.location.href);
+    if (searchInput) searchInput.value = u.searchParams.get('q') || u.searchParams.get('search') || '';
+    if (catSel) catSel.value = u.searchParams.get('fcat') || u.searchParams.get('category') || '';
+    if (statusSel) statusSel.value = u.searchParams.get('fstatus') || u.searchParams.get('status') || '';
+    if (perPageSel) perPageSel.value = u.searchParams.get('per_page') || '25';
+    var pg = parseInt(u.searchParams.get('page') || '1', 10);
+    var st = currentFilterState(pg);
+    updateClearButtons(st);
+    fetchMedicines(st, false);
+  });
 });
 </script>
 <?php adminFooter(); ?>
