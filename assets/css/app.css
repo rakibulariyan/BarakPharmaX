@@ -1353,6 +1353,27 @@ table.tbl {
   color: var(--g5)
 }
 
+.bmq-credit-link {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.2s ease, opacity 0.2s ease;
+}
+.bmq-credit-link:hover,
+.bmq-credit-link:focus-visible {
+  color: #1688D4;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sb-foot .bmq-credit-link {
+  color: rgba(255, 255, 255, .62);
+  font-size: inherit;
+}
+.sb-foot .bmq-credit-link:hover,
+.sb-foot .bmq-credit-link:focus-visible {
+  color: #38BDF8;
+}
+
 /* ── Setup wizard ── */
 .setup-wrap {
   min-height: 100vh;

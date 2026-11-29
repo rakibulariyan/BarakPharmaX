@@ -1591,6 +1591,27 @@ html, body {
   font-size: 0.76rem;
   color: #64748B;
 }
+.auth-split-credit {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  opacity: 0.9;
+}
+.bmq-credit-link {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+.bmq-credit-link:hover,
+.bmq-credit-link:focus-visible {
+  color: #1688D4;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+[data-theme="dark"] .bmq-credit-link:hover,
+[data-theme="dark"] .bmq-credit-link:focus-visible {
+  color: #38BDF8;
+}
 
 @media (max-width: 992px) {
   .auth-brand-panel {

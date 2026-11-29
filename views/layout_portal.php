@@ -72,7 +72,7 @@ function portalHeader(string $title, string $type, string $activePage, array $na
     }
     echo '<li><a href="index.php?p=logout" data-confirm="Sign out?">' . _portalNavIcon('logout') . 'Sign Out</a></li>' . "\n";
     echo '</ul>';
-    echo '<div class="sb-foot">Developed with 🫀 by <strong>Rakibul Ariyan</strong></div>';
+    echo '<div class="sb-foot">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>';
     echo '</nav>' . "\n";
 
     echo '<div class="main-content"><header class="topbar">';
@@ -103,7 +103,7 @@ function portalFooter(): void {
     echo '<span class="erp-footer-ver">BarakMediQ Portal v' . $verE . '</span>';
     echo '</div>';
     echo '<div class="erp-footer-right">';
-    echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <strong>' . $authorE . '</strong></span>';
+    echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></span>';
     echo '</div>';
     echo '</div>';
     echo '</footer>';

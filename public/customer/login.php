@@ -100,7 +100,7 @@ $flash = getFlash();
     <a href="index.php?p=login" class="btn btn-ghost btn-sm">Admin</a>
     <a href="index.php?p=sup_login" class="btn btn-ghost btn-sm">Supplier</a>
   </div>
-  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong></div>
+  <div class="auth-footer">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>
 </div>
 </div>
 <script src="<?=assetUrl('assets/js/app.js')?>"></script>

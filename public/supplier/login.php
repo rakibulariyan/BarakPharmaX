@@ -50,6 +50,6 @@ $flash=getFlash();
   </form>
   <div class="auth-divider" style="margin-top:16px">other portals</div>
   <div class="flex gap-2 justify-center flex-wrap"><a href="index.php?p=login" class="btn btn-ghost btn-sm">Admin</a><a href="index.php?p=cust_login" class="btn btn-ghost btn-sm">Patient</a></div>
-  <div class="auth-footer">Developed with &#x1FAC0; by <strong>Rakibul Ariyan</strong></div>
+  <div class="auth-footer">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>
 </div></div>
 <script src="<?= assetUrl('assets/js/app.js') ?>"></script></body></html>

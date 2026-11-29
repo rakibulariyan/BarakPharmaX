@@ -224,7 +224,8 @@ $showStoreSub = $storeName !== '' && strcasecmp($storeName, APP_NAME) !== 0;
       </div>
 
       <footer class="auth-split-footer">
-        Powered by <strong><?= e(APP_NAME) ?></strong> &copy; <?= date('Y') ?>
+        <div>Powered by <strong><?= e(APP_NAME) ?></strong> &copy; <?= date('Y') ?></div>
+        <div class="auth-split-credit">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>
       </footer>
     </div>
   </main>

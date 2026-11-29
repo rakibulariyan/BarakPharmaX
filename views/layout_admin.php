@@ -172,7 +172,7 @@ function adminHeader(string $title, string $activePage = ''): void {
     echo _navItem('logout','Sign Out','logout','');
     echo '</ul>';
 
-    echo '<div class="sb-foot">Developed with 🫀 by <strong>Rakibul Ariyan</strong></div>';
+    echo '<div class="sb-foot">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>';
     echo '</nav>' . "\n";
 
     // Main
@@ -213,7 +213,7 @@ function adminFooter(): void {
     echo '<span class="erp-footer-ver">BarakMediQ ERP v' . $verE . '</span>';
     echo '</div>';
     echo '<div class="erp-footer-right">';
-    echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <strong>' . $authorE . '</strong></span>';
+    echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></span>';
     echo '</div>';
     echo '</div>';
     echo '</footer>';
