@@ -2316,6 +2316,65 @@ thead .med-col-sticky {
   position: relative;
   height: 210px;
 }
+
+/* ── Modular Enterprise Settings Shell ── */
+.settings-shell {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.settings-nav {
+  background: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: sticky;
+  top: 68px;
+}
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--erp-text-sec);
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.settings-nav-item:hover {
+  background: var(--erp-surface-elev);
+  color: var(--erp-text);
+  text-decoration: none;
+}
+.settings-nav-item.active {
+  background: var(--erp-accent);
+  color: #ffffff;
+}
+.settings-nav-item i {
+  width: 16px;
+  text-align: center;
+  font-size: 0.85rem;
+}
+.settings-panel {
+  min-width: 0;
+}
+@media (max-width: 992px) {
+  .settings-shell {
+    grid-template-columns: 1fr;
+  }
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}
 @media (max-width: 992px) {
   .dash-mini-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -87,7 +87,27 @@ function portalHeader(string $title, string $type, string $activePage, array $na
 }
 
 function portalFooter(): void {
-    echo '</main></div></div>';
+    $cfg       = getSettings();
+    $storeName = $cfg['store_name'] ?? APP_NAME;
+    $storeE    = htmlspecialchars($storeName, ENT_QUOTES);
+    $verE      = htmlspecialchars(APP_VERSION, ENT_QUOTES);
+    $authorE   = htmlspecialchars(APP_AUTHOR, ENT_QUOTES);
+    $year      = date('Y');
+
+    echo '</main>';
+    echo '<footer class="erp-global-footer no-print" id="erpGlobalFooter" aria-label="Portal Footer">';
+    echo '<div class="erp-footer-inner">';
+    echo '<div class="erp-footer-left">';
+    echo '<span>&copy; ' . $year . ' <strong>' . $storeE . '</strong></span>';
+    echo '<span class="erp-footer-sep">&bull;</span>';
+    echo '<span class="erp-footer-ver">BarakMediQ Portal v' . $verE . '</span>';
+    echo '</div>';
+    echo '<div class="erp-footer-right">';
+    echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <strong>' . $authorE . '</strong></span>';
+    echo '</div>';
+    echo '</div>';
+    echo '</footer>';
+    echo '</div></div>';
     echo '<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>';
     echo '<script src="' . assetUrl('assets/js/app.js') . '"></script>';
     echo '<script src="' . assetUrl('assets/js/erp-theme.js') . '"></script>';

@@ -107,6 +107,13 @@ function getSettings(): array {
     if ($cached === null) {
         $s = $db->findOne('settings', fn($x) => true);
         $cached = $s ?? [];
+        if (!empty($cached['smtp_pass']) && str_starts_with((string)$cached['smtp_pass'], 'enc:v1:')) {
+            $helper = ROOT . '/helpers/settings_helper.php';
+            if (is_file($helper)) {
+                require_once $helper;
+                $cached['smtp_pass'] = bmqDecryptSecret((string)$cached['smtp_pass']);
+            }
+        }
     }
     return $cached;
 }

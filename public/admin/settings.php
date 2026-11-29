@@ -1,603 +1,792 @@
 <?php
 /**
- * BarakMediQ - Settings with SMTP Mail Configuration
+ * BarakMediQ - Modular Enterprise Settings Centre
  * Developed by Rakibul Ariyan
  */
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
-require_once ROOT.'/config/app.php';
-require_once ROOT.'/views/layout_admin.php';
+require_once ROOT . '/config/app.php';
+require_once ROOT . '/helpers/settings_helper.php';
+require_once ROOT . '/views/layout_admin.php';
 requireAdmin();
-$cfg=$db->findOne('settings',fn($x)=>true)??[];
-$errors=[];
 
-if($_SERVER['REQUEST_METHOD']==='POST'){
-    verifyCsrf(); $act=post('action');
+$pdo = ($db instanceof MySQLDB) ? $db->pdo() : null;
+$uid = (int)($_SESSION['admin_id'] ?? 0);
+$cfg = $db->findOne('settings', fn($x) => true) ?? [];
+$appCfg = $pdo ? bmqLoadAppSettings($pdo) : [];
+$errors = [];
 
-    if($act==='general'){
-        $data=['store_name'=>post('store_name'),'store_address'=>post('store_address'),'store_phone'=>post('store_phone'),'store_email'=>post('store_email'),'store_gst'=>post('store_gst'),'store_dl'=>post('store_dl'),'currency'=>(function(){ $c=post('currency','&#8377;'); $safe=['&#8377;','$','&euro;','&pound;','&#165;']; return in_array($c,$safe,true)?$c:'&#8377;'; })(),'low_qty'=>max(1,postInt('low_qty',10)),'expiry_days'=>max(1,postInt('expiry_days',90)),'updated_at'=>date('Y-m-d H:i:s')];
-        // Preserve SMTP fields
-        // Preserve all general fields (SMTP only updates SMTP)
-        foreach(['smtp_host','smtp_port','smtp_user','smtp_pass','smtp_from','smtp_name','smtp_secure'] as $f) {
-            if(isset($cfg[$f])) $data[$f]=$cfg[$f];
+$sections = [
+    'store'        => ['label' => 'Store & Business',     'icon' => 'fa-store'],
+    'tax'          => ['label' => 'Tax & Billing',        'icon' => 'fa-percent'],
+    'invoice'      => ['label' => 'Invoice & Receipt',    'icon' => 'fa-receipt'],
+    'inventory'    => ['label' => 'Inventory',            'icon' => 'fa-boxes-stacked'],
+    'email'        => ['label' => 'Email & Notifications','icon' => 'fa-envelope'],
+    'backup'       => ['label' => 'Backup & Restore',     'icon' => 'fa-database'],
+    'system'       => ['label' => 'System & Maintenance', 'icon' => 'fa-server'],
+    'integrations' => ['label' => 'Integrations',         'icon' => 'fa-plug'],
+];
+$sec = get('section', 'store');
+if (!array_key_exists($sec, $sections)) $sec = 'store';
+
+// ── Handle Downloads (SQL Backup, Full ZIP Backup, Verified Snapshot) ──────
+if ($pdo && get('action') === 'backup_mysql') {
+    $dbCfg = json_decode((string)@file_get_contents(DATA_DIR . '/db_config.json'), true) ?? [];
+    $dbName = $dbCfg['name'] ?? 'drxstore';
+    $lines = [
+        "-- BarakMediQ MySQL Backup",
+        "-- Generated: " . date('Y-m-d H:i:s'),
+        "-- Database: {$dbName}",
+        "SET FOREIGN_KEY_CHECKS = 0;",
+    ];
+    foreach ($pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN) as $tbl) {
+        $create = $pdo->query("SHOW CREATE TABLE `{$tbl}`")->fetch(PDO::FETCH_NUM);
+        $lines[] = "DROP TABLE IF EXISTS `{$tbl}`;";
+        $lines[] = ($create[1] ?? '') . ";";
+        $st = $pdo->query("SELECT * FROM `{$tbl}`");
+        while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
+            $cols = '`' . implode('`,`', array_keys($row)) . '`';
+            $vals = implode(',', array_map(fn($v) => $v === null ? 'NULL' : $pdo->quote((string)$v), array_values($row)));
+            $lines[] = "INSERT INTO `{$tbl}` ({$cols}) VALUES ({$vals});";
         }
-        // Always preserve store fields when saving general
-        foreach(['store_name','store_address','store_phone','store_email','store_gst','store_dl','currency','low_qty','expiry_days','storage','setup_done'] as $f) {
-            if(!isset($data[$f]) && isset($cfg[$f])) $data[$f]=$cfg[$f];
+    }
+    $lines[] = "SET FOREIGN_KEY_CHECKS = 1;";
+    $out = implode("\n", $lines);
+    $fname = 'BarakMediQ_SQL_' . date('Ymd_His') . '.sql';
+    bmqLogBackup($pdo, 'sql_dump', $fname, strlen($out), hash('sha256', $out), 'completed', 'Full SQL dump', $uid);
+    logSecurityEvent('db_backup', 'success', 'SQL backup exported');
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="' . $fname . '"');
+    header('Content-Length: ' . strlen($out));
+    echo $out;
+    exit;
+}
+
+if ($pdo && get('action') === 'backup_snapshot') {
+    $snap = bmqBuildJsonSnapshot($pdo);
+    $fname = 'BarakMediQ_Snapshot_' . date('Ymd_His') . '.json';
+    bmqLogBackup($pdo, 'json_snapshot', $fname, strlen($snap), hash('sha256', $snap), 'completed', 'Signed-hash JSON snapshot', $uid);
+    logSecurityEvent('db_backup_snapshot', 'success', 'Verifiable JSON snapshot exported');
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $fname . '"');
+    header('Content-Length: ' . strlen($snap));
+    echo $snap;
+    exit;
+}
+
+if ($pdo && get('action') === 'backup_full_zip') {
+    $tmpZip = tempnam(sys_get_temp_dir(), 'bmq_full_') . '.zip';
+    $zip = new ZipArchive();
+    if ($zip->open($tmpZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true) {
+        $snap = bmqBuildJsonSnapshot($pdo);
+        $zip->addFromString('database_snapshot.json', $snap);
+        $upRoot = DATA_DIR . '/uploads';
+        if (is_dir($upRoot)) {
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($upRoot, FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $file) {
+                if ($file->isFile()) {
+                    $rel = 'uploads/' . str_replace('\\', '/', substr($file->getPathname(), strlen($upRoot) + 1));
+                    $zip->addFile($file->getPathname(), $rel);
+                }
+            }
         }
-        if($db->count('settings')>0)$db->update('settings',fn($x)=>true,$data);else $db->insert('settings',$data);
-        $GLOBALS['_settings_cache']=null; // bust static cache
-        setFlash('success','Settings saved.');$GLOBALS['_settings_cache']=null;header('Location: index.php?p=settings');exit;
+        $zip->close();
+        $fname = 'BarakMediQ_FullBackup_' . date('Ymd_His') . '.zip';
+        bmqLogBackup($pdo, 'full_zip', $fname, (int)filesize($tmpZip), hash_file('sha256', $tmpZip), 'completed', 'Database + Uploads ZIP', $uid);
+        logSecurityEvent('db_backup_zip', 'success', 'Full DB + Uploads ZIP exported');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $fname . '"');
+        header('Content-Length: ' . filesize($tmpZip));
+        readfile($tmpZip);
+        @unlink($tmpZip);
+        exit;
+    }
+}
+
+// ── POST Handlers ──────────────────────────────────────────────────────────
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    verifyCsrf();
+    $act = post('action');
+
+    if ($act === 'save_store') {
+        $safeCurr = ['&#8377;', '$', '&euro;', '&pound;', '&#165;'];
+        $curr = in_array(post('currency'), $safeCurr, true) ? post('currency') : '&#8377;';
+        $legacyData = [
+            'store_name'    => trim(post('store_name')),
+            'store_address' => trim(post('store_address')),
+            'store_phone'   => trim(post('store_phone')),
+            'store_email'   => trim(post('store_email')),
+            'store_gst'     => strtoupper(trim(post('store_gst'))),
+            'store_dl'      => trim(post('store_dl')),
+            'currency'      => $curr,
+            'updated_at'    => date('Y-m-d H:i:s'),
+        ];
+        if ($legacyData['store_name'] === '') $errors[] = 'Store name is required.';
+        if ($legacyData['store_email'] !== '' && !filter_var($legacyData['store_email'], FILTER_VALIDATE_EMAIL)) {
+            $errors[] = 'Invalid store email address.';
+        }
+        if (empty($errors)) {
+            if ($db->count('settings') > 0) $db->update('settings', fn($x) => true, $legacyData);
+            else $db->insert('settings', $legacyData);
+
+            $appVals = [
+                'store_display_name' => trim(post('store_display_name')) ?: $legacyData['store_name'],
+                'store_state'        => trim(post('store_state')),
+                'store_pincode'      => trim(post('store_pincode')),
+                'store_country'      => trim(post('store_country')) ?: 'India',
+                'store_whatsapp'     => trim(post('store_whatsapp')),
+                'timezone'           => in_array(post('timezone'), timezone_identifiers_list(), true) ? post('timezone') : 'Asia/Kolkata',
+                'date_format'        => in_array(post('date_format'), ['d M Y', 'd-m-Y', 'Y-m-d', 'm/d/Y'], true) ? post('date_format') : 'd M Y',
+                'fy_start_month'     => (string)max(1, min(12, postInt('fy_start_month', 4))),
+                'invoice_prefix'     => preg_replace('/[^A-Za-z0-9\-]/', '', post('invoice_prefix', 'DRX')) ?: 'DRX',
+            ];
+            if ($pdo) bmqSaveAppSettings($pdo, 'store', $appVals, $uid);
+            $GLOBALS['_settings_cache'] = null;
+            logSecurityEvent('settings_store', 'success', 'Updated store & business settings');
+            setFlash('success', 'Store & Business settings saved.');
+            header('Location: index.php?p=settings&section=store');
+            exit;
+        }
+        $sec = 'store';
     }
 
-    if($act==='smtp'){
-        $data=['smtp_host'=>post('smtp_host'),'smtp_port'=>postInt('smtp_port',587),'smtp_user'=>post('smtp_user'),'smtp_from'=>post('smtp_from'),'smtp_name'=>post('smtp_name'),'smtp_secure'=>post('smtp_secure','tls'),'updated_at'=>date('Y-m-d H:i:s')];
-        // Preserve all store/general fields when saving SMTP
-        foreach(['store_name','store_address','store_phone','store_email','store_gst','store_dl','currency','low_qty','expiry_days','storage','setup_done'] as $f) {
-            if(isset($cfg[$f])) $data[$f]=$cfg[$f];
+    if ($act === 'save_tax' && $pdo) {
+        bmqSaveAppSettings($pdo, 'tax', [
+            'tax_mode'           => post('tax_mode') === 'exclusive' ? 'exclusive' : 'inclusive',
+            'default_gst_rate'   => (string)max(0, min(28, postFloat('default_gst_rate', 12))),
+            'require_hsn'        => post('require_hsn') === '1' ? '1' : '0',
+            'gst_split_mode'     => post('gst_split_mode') === 'igst' ? 'igst' : 'cgst_sgst',
+            'enable_discounts'   => post('enable_discounts') === '1' ? '1' : '0',
+            'round_off_enabled'  => post('round_off_enabled') === '1' ? '1' : '0',
+            'default_pay_method' => in_array(post('default_pay_method'), ['cash', 'upi', 'card', 'credit'], true) ? post('default_pay_method') : 'cash',
+            'allow_credit_sales' => post('allow_credit_sales') === '1' ? '1' : '0',
+        ], $uid);
+        logSecurityEvent('settings_tax', 'success', 'Updated tax & billing settings');
+        setFlash('success', 'Tax & Billing settings saved.');
+        header('Location: index.php?p=settings&section=tax');
+        exit;
+    }
+
+    if ($act === 'save_invoice' && $pdo) {
+        bmqSaveAppSettings($pdo, 'invoice', [
+            'default_print_format' => in_array(post('default_print_format'), ['a5', '80mm', '58mm'], true) ? post('default_print_format') : 'a5',
+            'auto_print_invoice'   => post('auto_print_invoice') === '1' ? '1' : '0',
+            'inv_show_logo'        => post('inv_show_logo') === '1' ? '1' : '0',
+            'inv_show_gst_breakup' => post('inv_show_gst_breakup') === '1' ? '1' : '0',
+            'inv_show_batch_exp'   => post('inv_show_batch_exp') === '1' ? '1' : '0',
+            'inv_show_customer'    => post('inv_show_customer') === '1' ? '1' : '0',
+            'inv_footer_msg'       => trim(post('inv_footer_msg')),
+            'inv_terms'            => trim(post('inv_terms')),
+        ], $uid);
+        logSecurityEvent('settings_invoice', 'success', 'Updated invoice & receipt settings');
+        setFlash('success', 'Invoice & Receipt settings saved.');
+        header('Location: index.php?p=settings&section=invoice');
+        exit;
+    }
+
+    if ($act === 'save_inventory') {
+        $lowQty  = max(1, postInt('low_qty', 10));
+        $expDays = max(1, postInt('expiry_days', 90));
+        $db->update('settings', fn($x) => true, [
+            'low_qty'     => $lowQty,
+            'expiry_days' => $expDays,
+            'updated_at'  => date('Y-m-d H:i:s'),
+        ]);
+        if ($pdo) {
+            bmqSaveAppSettings($pdo, 'inventory', [
+                'fefo_enabled'         => post('fefo_enabled') === '1' ? '1' : '0',
+                'block_expired_sale'   => post('block_expired_sale') === '1' ? '1' : '0',
+                'block_negative_stock' => post('block_negative_stock') === '1' ? '1' : '0',
+                'near_expiry_notify'   => post('near_expiry_notify') === '1' ? '1' : '0',
+                'stock_adj_approval'   => post('stock_adj_approval') === '1' ? '1' : '0',
+                'po_auto_update_mrp'   => post('po_auto_update_mrp') === '1' ? '1' : '0',
+            ], $uid);
         }
-        $newpass=post('smtp_pass');
-        if($newpass) $data['smtp_pass']=$newpass;
-        else if(isset($cfg['smtp_pass'])) $data['smtp_pass']=$cfg['smtp_pass'];
-        if($db->count('settings')>0){
-            $db->update('settings',fn($x)=>true,$data);
+        $GLOBALS['_settings_cache'] = null;
+        logSecurityEvent('settings_inventory', 'success', 'Updated inventory configuration');
+        setFlash('success', 'Inventory configuration saved.');
+        header('Location: index.php?p=settings&section=inventory');
+        exit;
+    }
+
+    if ($act === 'save_email') {
+        $sData = [
+            'smtp_host'   => trim(post('smtp_host')),
+            'smtp_port'   => max(1, min(65535, postInt('smtp_port', 587))),
+            'smtp_user'   => trim(post('smtp_user')),
+            'smtp_from'   => trim(post('smtp_from')),
+            'smtp_name'   => trim(post('smtp_name')),
+            'smtp_secure' => in_array(post('smtp_secure'), ['tls', 'ssl', 'none'], true) ? post('smtp_secure') : 'tls',
+            'updated_at'  => date('Y-m-d H:i:s'),
+        ];
+        $newPass = post('smtp_pass');
+        if ($newPass !== '') {
+            $sData['smtp_pass'] = bmqEncryptSecret($newPass);
+        }
+        $db->update('settings', fn($x) => true, $sData);
+        if ($pdo) {
+            bmqSaveAppSettings($pdo, 'email', [
+                'notify_low_stock'       => post('notify_low_stock') === '1' ? '1' : '0',
+                'notify_expiry_alerts'   => post('notify_expiry_alerts') === '1' ? '1' : '0',
+                'notify_purchase_orders' => post('notify_purchase_orders') === '1' ? '1' : '0',
+                'notify_payment_due'     => post('notify_payment_due') === '1' ? '1' : '0',
+                'email_tpl_subject'      => trim(post('email_tpl_subject')),
+            ], $uid);
+        }
+        $GLOBALS['_settings_cache'] = null;
+        logSecurityEvent('settings_email', 'success', 'Updated SMTP & notification settings');
+        setFlash('success', 'Email & Notification settings saved (SMTP password encrypted).');
+        header('Location: index.php?p=settings&section=email');
+        exit;
+    }
+
+    if ($act === 'smtp_test') {
+        $to = trim(post('test_email'));
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            $errors[] = 'Enter a valid email address for SMTP test.';
+            $sec = 'email';
         } else {
-            $db->insert('settings',$data);
+            $fullCfg = getSettings();
+            $smtpCfg = [
+                'host'   => $fullCfg['smtp_host'] ?? '',
+                'port'   => (int)($fullCfg['smtp_port'] ?? 587),
+                'user'   => $fullCfg['smtp_user'] ?? '',
+                'pass'   => $fullCfg['smtp_pass'] ?? '',
+                'from'   => $fullCfg['smtp_from'] ?? storeEmail(),
+                'name'   => $fullCfg['smtp_name'] ?? storeName(),
+                'secure' => $fullCfg['smtp_secure'] ?? 'tls',
+            ];
+            $res = Mailer::test($to, $smtpCfg);
+            logSecurityEvent('smtp_test', $res['success'] ? 'success' : 'failed', 'Test mail to ' . $to);
+            setFlash($res['success'] ? 'success' : 'danger', $res['message']);
+            header('Location: index.php?p=settings&section=email');
+            exit;
         }
-        $GLOBALS['_settings_cache']=null;
-        setFlash('success','SMTP settings saved.');header('Location: index.php?p=settings');exit;
     }
 
-    if($act==='smtp_test'){
-        $to=post('test_email');
-        if(!filter_var($to,FILTER_VALIDATE_EMAIL)){$errors[]='Enter a valid email to test.';}
-        else{
-            $smtpCfg=['host'=>$cfg['smtp_host']??'','port'=>(int)($cfg['smtp_port']??587),'user'=>$cfg['smtp_user']??'','pass'=>$cfg['smtp_pass']??'','from'=>$cfg['smtp_from']??storeEmail(),'name'=>$cfg['smtp_name']??storeName(),'secure'=>$cfg['smtp_secure']??'tls'];
-            $result=Mailer::test($to,$smtpCfg);
-            if($result['success'])setFlash('success',$result['message']);
-            else setFlash('danger','SMTP Test: '.$result['message']);
-            header('Location: index.php?p=settings');exit;
-        }
-    }
-
-    if($act==='password'){
-        $old=post('old_pw');$new=post('new_pw');$conf=post('conf_pw');
-        $u=$db->findOne('users',fn($u)=>$u['id']===$_SESSION['admin_id']);
-        if(!password_verify($old,$u['password']??''))$errors[]='Current password incorrect.';
-        elseif(strlen($new)<6)$errors[]='Min 6 characters.';
-        elseif($new!==$conf)$errors[]='Passwords do not match.';
-        else{$db->update('users',fn($u)=>$u['id']===$_SESSION['admin_id'],['password'=>password_hash($new,PASSWORD_BCRYPT)]);setFlash('success','Password changed.');header('Location: index.php?p=settings');exit;}
-    }
-}
-
-// ── JSON → MySQL Migration ────────────────────────────────────────────
-if (get('action') === 'test_migration') {
-    header('Content-Type: application/json');
-    $host = get('host','localhost'); $port = (int)get('port',3306);
-    $name = get('name',''); $user = get('user','root'); $pass = get('pass','');
-    if (!$name) { echo json_encode(['ok'=>false,'msg'=>'Database name required.']); exit; }
-    $err = MySQLDB::testConnection($host, $port, $name, $user, $pass);
-    echo json_encode(['ok'=>$err===null, 'msg'=>$err ?? 'Connection successful! Ready to migrate.']);
-    exit;
-}
-
-if ($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='do_migration') {
-    verifyCsrf();
-    requireAdmin();
-    $host = post('host','localhost'); $port = (int)(post('port') ?: 3306);
-    $name = post('name'); $user = post('user','root'); $pass = post('pass');
-    if (!$name) { echo json_encode(['ok'=>false,'msg'=>'Database name required.']); exit; }
-    header('Content-Type: application/json');
-
-    // 1. Test connection and create DB
-    $err = MySQLDB::testConnection($host, $port, $name, $user, $pass);
-    if ($err !== null) { echo json_encode(['ok'=>false,'msg'=>'Connection failed: '.$err]); exit; }
-
-    try {
-        // 2. Connect and create tables
-        $newPdo = new PDO("mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4", $user, $pass,
-            [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
-        MySQLDB::createTables($newPdo);
-        $newDb = new MySQLDB($host, $port, $name, $user, $pass);
-
-        // 3. Migrate all tables from JSON
-        $tables = ['settings','users','medicines','categories','batches','suppliers','supplier_users',
-                   'customers','sales','sales_items','purchase_orders','po_items','returns','return_items',
-                   'discounts','stock_adjustments','login_attempts','customer_purchase_log',
-                   'supplier_messages','patient_messages'];
-        $counts = [];
-        foreach ($tables as $tbl) {
-            $rows = $db->table($tbl);
-            $counts[$tbl] = 0;
-            foreach ($rows as $row) {
-                // Check if row already exists by id
-                $existing = $newPdo->prepare("SELECT id FROM `{$tbl}` WHERE id=?")->execute([$row['id']??0]);
-                $chk = $newPdo->prepare("SELECT COUNT(*) FROM `{$tbl}` WHERE id=?");
-                $chk->execute([$row['id']??0]);
-                if ((int)$chk->fetchColumn() === 0) {
-                    $cols = implode(',', array_map(fn($k)=>"`{$k}`", array_keys($row)));
-                    $phs  = implode(',', array_fill(0, count($row), '?'));
-                    $vals = array_map(function($v){ return $v===true?1:($v===false?0:$v); }, array_values($row));
-                    try {
-                        $newPdo->prepare("INSERT INTO `{$tbl}` ({$cols}) VALUES ({$phs})")->execute($vals);
-                        $counts[$tbl]++;
-                    } catch(Exception $e) { /* skip duplicate or constraint error */ }
+    if ($act === 'verify_backup' && $pdo) {
+        $f = $_FILES['backup_file'] ?? null;
+        if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            setFlash('danger', 'Please select a backup file to verify.');
+        } else {
+            $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
+            if ($ext !== 'json') {
+                setFlash('danger', 'Arbitrary SQL files cannot be verified/restored via web UI. Upload a BarakMediQ JSON Snapshot (.json).');
+            } else {
+                $raw = file_get_contents($f['tmp_name']);
+                $dec = json_decode((string)$raw, true);
+                if (!is_array($dec) || ($dec['format'] ?? '') !== 'barakmediq_snapshot_v1' || empty($dec['tables']) || empty($dec['sha256'])) {
+                    setFlash('danger', 'Invalid BarakMediQ snapshot structure.');
+                } else {
+                    $calc = hash('sha256', json_encode($dec['tables'], JSON_UNESCAPED_UNICODE));
+                    if (hash_equals((string)$dec['sha256'], $calc)) {
+                        setFlash('success', 'Backup verified! Format: barakmediq_snapshot_v1, Tables: ' . count($dec['tables']) . ', SHA-256: ' . substr($calc, 0, 16) . '...');
+                    } else {
+                        setFlash('danger', 'Backup checksum mismatch — file may be corrupted or tampered.');
+                    }
                 }
             }
         }
-
-        // 4. Save MySQL config
-        file_put_contents(DATA_DIR.'/db_config.json', json_encode([
-            'driver'=>'mysql','host'=>$host,'port'=>$port,'name'=>$name,'user'=>$user,'password'=>$pass
-        ]));
-
-        // 5. Reset settings storage flag
-        $newDb->update('settings', fn($x)=>true, ['storage'=>'mysql']);
-
-        $total = array_sum($counts);
-        echo json_encode(['ok'=>true, 'msg'=>"Migration successful! {$total} records migrated to MySQL. Page will reload.", 'counts'=>$counts]);
-    } catch (Exception $ex) {
-        echo json_encode(['ok'=>false, 'msg'=>'Migration failed: '.$ex->getMessage()]);
+        header('Location: index.php?p=settings&section=backup');
+        exit;
     }
-    exit;
-}
 
-
-// Reload cfg after save
-$cfg=$db->findOne('settings',fn($x)=>true)??[];
-// Auto-repair corrupted currency (e.g. after bad charset restore)
-if(isset($cfg['currency'])){
-    $rawCur=$cfg['currency'];
-    $knownSafe=['&#8377;','$','&euro;','&pound;','&#165;'];
-    if(!in_array($rawCur,$knownSafe,true)&&$rawCur!==''){
-        $db->update('settings',fn($x)=>true,['currency'=>'&#8377;']);
-        $cfg['currency']='&#8377;';
-        $GLOBALS['_settings_cache']=null;
-    }
-}
-
-// ── MySQL Backup ────────────────────────────────────────────────
-if(get('action')==='backup_mysql'){
-    requireAdmin();
-    logSecurityEvent('db_backup', 'success', 'MySQL SQL backup exported');
-    $dbCfgFile = DATA_DIR.'/db_config.json';
-    if(!file_exists($dbCfgFile)||($cfg['storage']??'json')!=='mysql'){
-        setFlash('danger','Backup is only available for MySQL storage.');
-        header('Location: index.php?p=settings'); exit;
-    }
-    $dbCfg = json_decode(file_get_contents($dbCfgFile),true)??[];
-    try {
-        $pdo = new PDO(
-            "mysql:host={$dbCfg['host']};port={$dbCfg['port']};dbname={$dbCfg['name']};charset=utf8mb4",
-            $dbCfg['user'], $dbCfg['password'],
-            [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]
-        );
-        $dbName = $dbCfg['name'];
-
-        // ── Build a fully phpMyAdmin & mysqldump compatible SQL dump ──
-        $lines = [];
-        $lines[] = "-- BarakMediQ MySQL Backup";
-        $lines[] = "-- Generated   : ".date('Y-m-d H:i:s');
-        $lines[] = "-- Database    : {$dbName}";
-        $lines[] = "-- App Version : ".APP_NAME." v".APP_VERSION;
-        $lines[] = "-- Host        : ".$dbCfg['host'];
-        $lines[] = "-- Compatible  : MySQL 5.7+ / MariaDB 10.3+ / phpMyAdmin";
-        $lines[] = "";
-        $lines[] = "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';";
-        $lines[] = "SET FOREIGN_KEY_CHECKS = 0;";
-        $lines[] = "SET NAMES utf8mb4;";
-        $lines[] = "SET CHARACTER SET utf8mb4;";
-        $lines[] = "";
-        $lines[] = "-- NOTE: Connect to your target database before importing.";
-        $lines[] = "-- The tables below will be created/replaced in the currently selected database.";
-        $lines[] = "";
-
-        // Get MySQL server version for comment
-        $serverVer = $pdo->query("SELECT VERSION()")->fetchColumn();
-        $lines[] = "-- MySQL Server Version: {$serverVer}";
-        $lines[] = "";
-
-        $tables = $pdo->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN);
-
-        foreach($tables as $tbl){
-            $lines[] = "";
-            $lines[] = "-- --------------------------------------------------------";
-            $lines[] = "-- Table structure for `{$tbl}`";
-            $lines[] = "-- --------------------------------------------------------";
-            $lines[] = "";
-            $lines[] = "DROP TABLE IF EXISTS `{$tbl}`;";
-            $lines[] = "SET @saved_cs_client = @@character_set_client;";
-            $lines[] = "SET character_set_client = utf8mb4;";
-            $row  = $pdo->query("SHOW CREATE TABLE `{$tbl}`")->fetch();
-            $createSql = $row['Create Table'] ?? $row[1];
-            // Ensure ENGINE and charset are explicitly set for compatibility
-            $lines[] = $createSql . ";";
-            $lines[] = "SET character_set_client = @saved_cs_client;";
-            $lines[] = "";
-
-            // Data — one INSERT per row for max compatibility with phpMyAdmin packet limits
-            $stmt = $pdo->query("SELECT * FROM `{$tbl}`");
-            $rowCount = 0;
-            $cols = null;
-            while($dataRow = $stmt->fetch(PDO::FETCH_ASSOC)){
-                if($cols === null){
-                    $cols = '`'.implode('`,`', array_keys($dataRow)).'`';
-                    $lines[] = "-- Dumping data for table `{$tbl}`";
-                    $lines[] = "";
-                    $lines[] = "LOCK TABLES `{$tbl}` WRITE;";
-                    $lines[] = "ALTER TABLE `{$tbl}` DISABLE KEYS;";
-                }
-                $vals = array_map(function($v) use ($pdo){
-                    if($v === null) return 'NULL';
-                    return $pdo->quote((string)$v);
-                }, array_values($dataRow));
-                $lines[] = "INSERT INTO `{$tbl}` ({$cols}) VALUES (".implode(',',$vals).");";
-                $rowCount++;
-            }
-            if($cols !== null){
-                $lines[] = "ALTER TABLE `{$tbl}` ENABLE KEYS;";
-                $lines[] = "UNLOCK TABLES;";
-                $lines[] = "-- {$rowCount} row(s) exported";
-                $lines[] = "";
+    if ($act === 'safe_restore' && $pdo) {
+        if (post('confirm_restore') !== '1') {
+            setFlash('danger', 'Please confirm the restore checkbox before proceeding.');
+            header('Location: index.php?p=settings&section=backup');
+            exit;
+        }
+        $f = $_FILES['restore_file'] ?? null;
+        if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            setFlash('danger', 'Please select a verified BarakMediQ JSON snapshot (.json).');
+        } else {
+            $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
+            if ($ext !== 'json') {
+                logSecurityEvent('db_restore', 'blocked', 'Rejected non-JSON/arbitrary SQL restore upload: ' . $ext);
+                setFlash('danger', 'Security Policy: Arbitrary .sql uploads are blocked. Only SHA-256 verified BarakMediQ JSON snapshots are permitted.');
+            } else {
+                $res = bmqSafeRestoreSnapshot($pdo, (string)file_get_contents($f['tmp_name']), $uid);
+                setFlash($res['ok'] ? 'success' : 'danger', $res['ok']
+                    ? "Restore complete ({$res['rows']} rows). Pre-restore backup saved: {$res['pre_backup']}."
+                    : $res['error']);
             }
         }
+        header('Location: index.php?p=settings&section=backup');
+        exit;
+    }
 
-        $lines[] = "";
-        $lines[] = "-- --------------------------------------------------------";
-        $lines[] = "-- Restore compatibility footer";
-        $lines[] = "-- --------------------------------------------------------";
-        $lines[] = "SET FOREIGN_KEY_CHECKS = 1;";
-        $lines[] = "SET UNIQUE_CHECKS = 1;";
-        $lines[] = "";
-        $lines[] = "-- BarakMediQ backup complete. Tables: ".count($tables).". Generated: ".date('Y-m-d H:i:s');
+    if ($act === 'save_system' && $pdo) {
+        bmqSaveAppSettings($pdo, 'system', [
+            'maintenance_mode' => post('maintenance_mode') === '1' ? '1' : '0',
+            'maintenance_msg'  => trim(post('maintenance_msg')),
+        ], $uid);
+        logSecurityEvent('settings_system', 'success', 'Updated maintenance mode settings');
+        setFlash('success', 'System maintenance settings saved.');
+        header('Location: index.php?p=settings&section=system');
+        exit;
+    }
 
-        $out = implode("\n", $lines);
-        $filename = 'BarakMediQ_backup_'.$dbName.'_'.date('Ymd_His').'.sql';
+    if ($act === 'clear_cache') {
+        $GLOBALS['_settings_cache'] = null;
+        logSecurityEvent('clear_cache', 'success', 'Cleared settings runtime cache');
+        setFlash('success', 'Application cache cleared.');
+        header('Location: index.php?p=settings&section=system');
+        exit;
+    }
 
-        if(ob_get_length()) ob_clean();
-        header('Content-Type: application/octet-stream');
-        header('Content-Disposition: attachment; filename="'.$filename.'"');
-        header('Content-Length: '.strlen($out));
-        header('Cache-Control: no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-        echo $out; exit;
+    if ($act === 'password') {
+        $old = post('old_pw'); $new = post('new_pw'); $conf = post('conf_pw');
+        $u = $db->findOne('users', fn($u) => (int)$u['id'] === $uid);
+        if (!password_verify($old, $u['password'] ?? '')) $errors[] = 'Current password incorrect.';
+        elseif (strlen($new) < 6) $errors[] = 'New password must be at least 6 characters.';
+        elseif ($new !== $conf) $errors[] = 'Passwords do not match.';
+        else {
+            $db->update('users', fn($u) => (int)$u['id'] === $uid, ['password' => password_hash($new, PASSWORD_BCRYPT)]);
+            logSecurityEvent('password_change', 'success', 'Admin password updated');
+            setFlash('success', 'Admin password changed.');
+            header('Location: index.php?p=settings&section=system');
+            exit;
+        }
+        $sec = 'system';
+    }
 
-    } catch(Exception $ex){
-        setFlash('danger','Backup failed: '.$ex->getMessage());
-        header('Location: index.php?p=settings'); exit;
+    if ($act === 'save_integrations' && $pdo) {
+        bmqSaveAppSettings($pdo, 'integrations', [
+            'barcode_scanner_mode'  => in_array(post('barcode_scanner_mode'), ['keyboard_wedge', 'camera', 'manual'], true) ? post('barcode_scanner_mode') : 'keyboard_wedge',
+            'upi_vpa'               => trim(post('upi_vpa')),
+            'whatsapp_api_url'      => trim(post('whatsapp_api_url')),
+            'whatsapp_api_token'    => post('whatsapp_api_token'),
+            'sms_gateway_url'       => trim(post('sms_gateway_url')),
+            'sms_api_key'           => post('sms_api_key'),
+            'accounting_export_fmt' => in_array(post('accounting_export_fmt'), ['csv_standard', 'tally_xml', 'xlsx'], true) ? post('accounting_export_fmt') : 'csv_standard',
+        ], $uid);
+        logSecurityEvent('settings_integrations', 'success', 'Updated integration settings');
+        setFlash('success', 'Integration settings saved (API tokens encrypted).');
+        header('Location: index.php?p=settings&section=integrations');
+        exit;
     }
 }
 
-// ── MySQL Restore (Disabled by Security Policy) ─────────────────
-if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='restore_mysql'){
-    requireAdmin();
-    verifyCsrf();
-    if (!defined('ALLOW_DB_RESTORE') || !ALLOW_DB_RESTORE) {
-        logSecurityEvent('db_restore', 'blocked', 'Web SQL restore attempted while disabled by security policy');
-        setFlash('danger', 'Web-based SQL restore is disabled for security. Please restore backups using phpMyAdmin or mysql CLI.');
-        header('Location: index.php?p=settings'); exit;
-    }
-    logSecurityEvent('db_restore', 'rejected', 'Strict signed-backup verification not configured');
-    setFlash('danger', 'Database restore rejected: cryptographic backup verification is not configured.');
-    header('Location: index.php?p=settings'); exit;
-}
+$cfg    = $db->findOne('settings', fn($x) => true) ?? [];
+$appCfg = $pdo ? bmqLoadAppSettings($pdo) : [];
 
-
-adminHeader('Settings','settings');
+adminHeader('Settings', 'settings');
 ?>
+
 <div class="page-hdr">
   <div>
     <div class="page-title">Settings</div>
-    <div class="page-sub">Manage store configuration, email, security and system</div>
+    <div class="page-sub">Modular pharmacy ERP configuration, security, backups, and integrations</div>
   </div>
 </div>
-<?php foreach($errors as $er):?><div class="alert alert-danger"><span class="alert-body"><?=e($er)?></span></div><?php endforeach;?>
 
-<!-- Settings Grid: Left + Right columns, equal gap on all cards -->
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
+<?php foreach ($errors as $er): ?>
+  <div class="alert alert-danger" role="alert"><span class="alert-body"><?= e($er) ?></span></div>
+<?php endforeach; ?>
 
-<!-- ══ LEFT COLUMN ══ -->
-<div style="display:flex;flex-direction:column;gap:16px">
-
-  <!-- Store Information -->
-  <div class="card">
-    <div class="card-hdr">
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:middle;opacity:.6"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-        Store Information
-      </div>
-    </div>
-    <div class="card-body">
-      <form method="POST"><?=csrfField()?><input type="hidden" name="action" value="general">
-        <div class="form-group"><label class="form-label">Store Name</label><input class="form-control" type="text" name="store_name" value="<?=e($cfg['store_name']??'')?>"></div>
-        <div class="form-group"><label class="form-label">Address</label><textarea class="form-control" name="store_address" rows="2"><?=e($cfg['store_address']??'')?></textarea></div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">Phone</label><input class="form-control" type="text" name="store_phone" value="<?=e($cfg['store_phone']??'')?>"></div>
-          <div class="form-group"><label class="form-label">Email</label><input class="form-control" type="email" name="store_email" value="<?=e($cfg['store_email']??'')?>"><div class="form-hint">Used for store contact &amp; notifications.</div></div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">GST Number (GSTIN)</label><input class="form-control" type="text" name="store_gst" value="<?=e($cfg['store_gst']??'')?>" placeholder="15-digit GSTIN"></div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">Drug Licence (DL) Number</label><input class="form-control" type="text" name="store_dl" value="<?=e($cfg['store_dl']??'')?>" placeholder="DL No. e.g. MH-XX-12345"><div class="form-hint">Used on all invoices and purchase orders.</div></div>
-          <div class="form-group"><label class="form-label">Currency</label>
-            <select class="form-control" name="currency">
-              <?php $currOpts=['&#8377;'=>'&#8377; INR — Rupee','$'=>'$ USD — Dollar','&euro;'=>'&euro; EUR — Euro','&pound;'=>'&pound; GBP — Pound']; $curSym=currencySymbol();
-              foreach($currOpts as $sym=>$lbl):?>
-              <option value="<?=e($sym)?>" <?=$curSym===$sym?'selected':''?>><?=$lbl?></option>
-              <?php endforeach;?>
-            </select>
-          </div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">Low Stock Threshold</label><input class="form-control" type="number" name="low_qty" value="<?=e($cfg['low_qty']??LOW_QTY)?>" min="1"></div>
-          <div class="form-group"><label class="form-label">Expiry Warning (days)</label><input class="form-control" type="number" name="expiry_days" value="<?=e($cfg['expiry_days']??EXPIRY_DAYS)?>" min="1"></div>
-        </div>
-        <button type="submit" class="btn btn-primary">Save Settings</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- Change Password -->
-  <div class="card">
-    <div class="card-hdr">
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:middle;opacity:.6"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        Change Password
-      </div>
-    </div>
-    <div class="card-body">
-      <form method="POST"><?=csrfField()?><input type="hidden" name="action" value="password">
-        <div class="form-group"><label class="form-label">Current Password</label><input class="form-control" type="password" name="old_pw" required></div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">New Password</label><input class="form-control" type="password" name="new_pw" required placeholder="Min 6 characters"></div>
-          <div class="form-group"><label class="form-label">Confirm New Password</label><input class="form-control" type="password" name="conf_pw" required></div>
-        </div>
-        <button type="submit" class="btn btn-primary">Change Password</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- System Information -->
-  <div class="card">
-    <div class="card-hdr">
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:middle;opacity:.6"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-        System Information
-      </div>
-    </div>
-    <div class="card-body" style="padding-bottom:4px">
-      <?php
-      $storageMode = strtoupper($cfg['storage']??'JSON');
-      $storageChip = '<span class="chip '.($storageMode==='MYSQL'?'chip-blue':'chip-green').'">'.$storageMode.'</span>';
-      $info=[
-        'Storage'   => $storageChip,
-        'Medicines' => $db->count('medicines').' medicines',
-        'Batches'   => $db->count('batches').' batches',
-        'Customers' => $db->count('customers').' patients',
-        'Suppliers' => $db->count('suppliers').' suppliers',
-        'Sales'     => $db->count('sales').' invoices',
-        'Revenue'   => money($db->sum('sales','grand_total')),
-      ];
-      foreach($info as $k=>$v):?>
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--g2);font-size:.83rem">
-        <span class="text-muted"><?=e($k)?></span><span class="fw-600"><?=$v?></span>
-      </div>
-      <?php endforeach;?>
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;font-size:.83rem">
-        <span class="text-muted">Version</span>
-        <span class="chip chip-blue"><?=APP_NAME?> v<?=APP_VERSION?></span>
-      </div>
-    </div>
-  </div>
-
-</div><!-- end left column -->
-
-<!-- ══ RIGHT COLUMN ══ -->
-<div style="display:flex;flex-direction:column;gap:16px">
-
-  <!-- SMTP Email -->
-  <div class="card">
-    <div class="card-hdr">
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:middle;opacity:.6"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-        SMTP Email Configuration
-      </div>
-      <?php if(!empty($cfg['smtp_host'])):?>
-      <span class="chip chip-green" style="font-size:.68rem">Configured</span>
-      <?php else:?>
-      <span class="chip chip-orange" style="font-size:.68rem">Not Set</span>
-      <?php endif;?>
-    </div>
-    <div class="card-body">
-      <form method="POST"><?=csrfField()?><input type="hidden" name="action" value="smtp">
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">SMTP Host</label><input class="form-control" type="text" name="smtp_host" value="<?=e($cfg['smtp_host']??'')?>" placeholder="smtp.gmail.com"></div>
-          <div class="form-group"><label class="form-label">Port</label><input class="form-control" type="number" name="smtp_port" value="<?=e($cfg['smtp_port']??587)?>" placeholder="587"></div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">SMTP Username</label><input class="form-control" type="text" name="smtp_user" value="<?=e($cfg['smtp_user']??'')?>" placeholder="you@gmail.com (blank for Mailpit)"></div>
-          <div class="form-group"><label class="form-label">SMTP Password</label><input class="form-control" type="password" name="smtp_pass" placeholder="Leave blank to keep existing"></div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-group"><label class="form-label">From Email</label><input class="form-control" type="email" name="smtp_from" value="<?=e($cfg['smtp_from']??'')?>" placeholder="noreply@yourstore.com"></div>
-          <div class="form-group"><label class="form-label">From Name</label><input class="form-control" type="text" name="smtp_name" value="<?=e($cfg['smtp_name']??'')?>" placeholder="<?=e($cfg['store_name']??'')?>"></div>
-        </div>
-        <div class="form-group"><label class="form-label">Encryption</label>
-          <select class="form-control" name="smtp_secure">
-            <option value="tls"  <?=($cfg['smtp_secure']??'tls')==='tls'?'selected':''?>>TLS (Port 587) — Recommended</option>
-            <option value="ssl"  <?=($cfg['smtp_secure']??'')==='ssl'?'selected':''?>>SSL (Port 465)</option>
-            <option value="none" <?=($cfg['smtp_secure']??'')==='none'?'selected':''?>>None (Local Mailpit / Dev)</option>
-          </select>
-        </div>
-        <div class="flex gap-2" style="flex-wrap:wrap">
-          <button type="submit" class="btn btn-primary">Save SMTP</button>
-          <button type="button" class="btn btn-ghost" onclick="var f=this.form;f.smtp_host.value='127.0.0.1';f.smtp_port.value='1025';f.smtp_user.value='';f.smtp_pass.value='';f.smtp_secure.value='none';if(!f.smtp_from.value)f.smtp_from.value='noreply@barakmediq.local';">Use Local Mailpit (127.0.0.1:1025)</button>
-          <a href="http://127.0.0.1:8025" target="_blank" rel="noopener" class="btn btn-ghost">Open Mailpit UI</a>
-        </div>
-      </form>
-      <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--g3)">
-        <form method="POST"><?=csrfField()?><input type="hidden" name="action" value="smtp_test">
-          <div class="form-group" style="margin-bottom:0"><label class="form-label">Test SMTP — Send Test Email</label>
-            <div class="flex gap-2">
-              <input class="form-control" type="email" name="test_email" placeholder="test@example.com">
-              <button type="submit" class="btn btn-ghost" style="white-space:nowrap">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                Send Test
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <!-- Database Backup & Restore -->
-  <div class="card">
-    <div class="card-hdr">
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:middle;opacity:.6"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-        Database Backup &amp; Restore
-      </div>
-    </div>
-    <div class="card-body">
-      <?php if(($cfg['storage']??'json')==='mysql'): ?>
-      <!-- Backup -->
-      <div style="margin-bottom:16px">
-        <div style="font-size:.82rem;font-weight:600;color:var(--navy);margin-bottom:6px">Backup</div>
-        <div style="font-size:.81rem;color:var(--g6);margin-bottom:10px">Exports full database as SQL — compatible with phpMyAdmin &amp; mysqldump. No <code>CREATE DATABASE</code> — works on shared hosts.</div>
-        <a href="index.php?p=settings&action=backup_mysql" class="btn btn-primary btn-sm">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download Full Backup (.sql)
-        </a>
-      </div>
-      <div style="padding-top:16px;border-top:1px solid var(--g3)">
-        <div style="font-size:.82rem;font-weight:600;color:var(--navy);margin-bottom:6px">Restore</div>
-        <?php if(!defined('ALLOW_DB_RESTORE') || !ALLOW_DB_RESTORE): ?>
-        <div class="alert alert-info" style="margin-bottom:0"><span class="alert-body">
-          <strong>Web SQL Restore Disabled (Security Policy):</strong> Arbitrary SQL upload via browser is disabled to prevent unauthorized database modification. To restore a backup, import your downloaded <code>.sql</code> file via <strong>phpMyAdmin</strong> or the <strong>MySQL CLI</strong> (<code>mysql -u user -p drxstore &lt; backup.sql</code>).
-        </span></div>
-        <?php endif; ?>
-      </div>
-      <?php else: ?>
-      <div class="alert alert-info" style="margin-bottom:14px"><span class="alert-body">
-        You are using <strong>JSON file storage</strong>. Your data is in the <code>data/</code> folder.<br>
-        To switch to MySQL and migrate all your data, use the migration tool below.
-      </span></div>
-      <div style="border:1.5px solid var(--navy);border-radius:var(--rl);overflow:hidden">
-        <div style="padding:12px 16px;background:var(--navy);color:#fff;font-size:.84rem;font-weight:600">
-          Migrate JSON Data to MySQL
-        </div>
-        <div style="padding:16px" id="migrateBox">
-          <div style="font-size:.81rem;color:var(--g6);margin-bottom:14px">Enter your MySQL connection details. All existing data will be migrated without loss.</div>
-          <div class="form-row-2">
-            <div class="form-group"><label class="form-label">Host</label><input class="form-control" type="text" id="mig_host" value="localhost" placeholder="localhost"></div>
-            <div class="form-group"><label class="form-label">Port</label><input class="form-control" type="number" id="mig_port" value="3306"></div>
-          </div>
-          <div class="form-row-2">
-            <div class="form-group"><label class="form-label">Database Name <span class="req">*</span></label><input class="form-control" type="text" id="mig_name" placeholder="BarakMediQ"></div>
-            <div class="form-group"><label class="form-label">Username</label><input class="form-control" type="text" id="mig_user" value="root"></div>
-          </div>
-          <div class="form-row-2">
-            <div class="form-group"><label class="form-label">Password</label><input class="form-control" type="password" id="mig_pass"></div>
-            <div class="form-group" style="display:flex;align-items:flex-end">
-              <button type="button" class="btn btn-ghost w-full" id="migTestBtn" onclick="testMigration()">Test Connection</button>
-            </div>
-          </div>
-          <div id="migResult" style="display:none;margin-bottom:12px"></div>
-          <button type="button" class="btn btn-primary" id="migStartBtn" onclick="startMigration()" disabled>
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:4px"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
-            Migrate All Data to MySQL
-          </button>
-        </div>
-      </div>
-      <?php endif; ?>
-    </div>
-  </div>
-
-  <!-- Software Update -->
-  <div class="card">
-    <div class="card-hdr">
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;vertical-align:middle;opacity:.6"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
-        Software Update
-      </div>
-      <span class="chip chip-blue" style="font-size:.68rem">v<?=APP_VERSION?></span>
-    </div>
-    <div class="card-body">
-      <div style="margin-bottom:12px">
-        <div style="font-size:.86rem;font-weight:600;color:var(--navy);margin-bottom:4px"><?=APP_NAME?> v<?=APP_VERSION?> installed</div>
-        <div style="font-size:.79rem;color:var(--g6);line-height:1.55">Upload a new release ZIP to update. Your data, database and settings are never touched during update.</div>
-      </div>
-      <a href="index.php?p=sw_update" class="btn btn-primary btn-sm">
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
-        Update Software
+<div class="settings-shell">
+  <!-- Left Modular Navigation -->
+  <nav class="settings-nav" aria-label="Settings Sections">
+    <?php foreach ($sections as $sKey => $sMeta): ?>
+      <a href="index.php?p=settings&amp;section=<?= e($sKey) ?>"
+         class="settings-nav-item<?= $sec === $sKey ? ' active' : '' ?>"
+         data-sec-link="<?= e($sKey) ?>">
+        <i class="fa-solid <?= e($sMeta['icon']) ?>"></i>
+        <span><?= e($sMeta['label']) ?></span>
       </a>
-    </div>
+    <?php endforeach; ?>
+  </nav>
+
+  <!-- Right Settings Panel -->
+  <div class="settings-panel">
+
+    <?php if ($sec === 'store'): ?>
+      <div class="card">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-store me-2"></i>Store &amp; Business Information</div></div>
+        <div class="card-body">
+          <form method="POST" class="settings-track-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="save_store">
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="sName">Business Name <span class="req">*</span></label><input class="form-control" id="sName" name="store_name" value="<?= e($cfg['store_name'] ?? '') ?>" required></div>
+              <div class="form-group"><label class="form-label" for="sDisp">Display Name</label><input class="form-control" id="sDisp" name="store_display_name" value="<?= e($appCfg['store_display_name'] ?? ($cfg['store_name'] ?? '')) ?>"></div>
+            </div>
+            <div class="form-group"><label class="form-label" for="sAddr">Full Address</label><textarea class="form-control" id="sAddr" name="store_address" rows="2"><?= e($cfg['store_address'] ?? '') ?></textarea></div>
+            <div class="form-row-3">
+              <div class="form-group"><label class="form-label" for="sState">State</label><input class="form-control" id="sState" name="store_state" value="<?= e($appCfg['store_state'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="sPin">PIN Code</label><input class="form-control" id="sPin" name="store_pincode" value="<?= e($appCfg['store_pincode'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="sCountry">Country</label><input class="form-control" id="sCountry" name="store_country" value="<?= e($appCfg['store_country'] ?? 'India') ?>"></div>
+            </div>
+            <div class="form-row-3">
+              <div class="form-group"><label class="form-label" for="sPhone">Phone</label><input class="form-control" id="sPhone" name="store_phone" value="<?= e($cfg['store_phone'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="sWa">WhatsApp</label><input class="form-control" id="sWa" name="store_whatsapp" value="<?= e($appCfg['store_whatsapp'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="sEmail">Email</label><input class="form-control" id="sEmail" type="email" name="store_email" value="<?= e($cfg['store_email'] ?? '') ?>"></div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="sGst">GSTIN</label><input class="form-control" id="sGst" name="store_gst" value="<?= e($cfg['store_gst'] ?? '') ?>" placeholder="15-digit GSTIN"></div>
+              <div class="form-group"><label class="form-label" for="sDl">Drug Licence (DL) Number</label><input class="form-control" id="sDl" name="store_dl" value="<?= e($cfg['store_dl'] ?? '') ?>"></div>
+            </div>
+            <div class="form-row-3">
+              <div class="form-group"><label class="form-label" for="sCurr">Currency</label>
+                <select class="form-control" id="sCurr" name="currency">
+                  <?php $currOpts = ['&#8377;' => '₹ INR — Rupee', '$' => '$ USD — Dollar', '&euro;' => '€ EUR — Euro', '&pound;' => '£ GBP — Pound'];
+                  $curSym = currencySymbol();
+                  foreach ($currOpts as $sym => $lbl): ?>
+                    <option value="<?= e($sym) ?>" <?= $curSym === $sym ? 'selected' : '' ?>><?= $lbl ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label" for="sTz">Time Zone</label>
+                <select class="form-control" id="sTz" name="timezone">
+                  <?php foreach (['Asia/Kolkata', 'UTC', 'Asia/Dubai', 'Asia/Dhaka', 'Europe/London', 'America/New_York'] as $tz): ?>
+                    <option value="<?= $tz ?>" <?= ($appCfg['timezone'] ?? 'Asia/Kolkata') === $tz ? 'selected' : '' ?>><?= $tz ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label" for="sDf">Date Format</label>
+                <select class="form-control" id="sDf" name="date_format">
+                  <?php foreach (['d M Y' => '29 Nov 2026', 'd-m-Y' => '29-11-2026', 'Y-m-d' => '2026-11-29', 'm/d/Y' => '11/29/2026'] as $df => $ex): ?>
+                    <option value="<?= $df ?>" <?= ($appCfg['date_format'] ?? 'd M Y') === $df ? 'selected' : '' ?>><?= $ex ?> (<?= $df ?>)</option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="sFy">Financial Year Start Month</label>
+                <select class="form-control" id="sFy" name="fy_start_month">
+                  <?php for ($m = 1; $m <= 12; $m++): ?>
+                    <option value="<?= $m ?>" <?= (int)($appCfg['fy_start_month'] ?? 4) === $m ? 'selected' : '' ?>><?= date('F', mktime(0, 0, 0, $m, 1)) ?></option>
+                  <?php endfor; ?>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label" for="sPref">Invoice Prefix</label><input class="form-control" id="sPref" name="invoice_prefix" value="<?= e($appCfg['invoice_prefix'] ?? 'DRX') ?>" maxlength="12"></div>
+            </div>
+            <div class="flex gap-2">
+              <button type="submit" class="btn btn-primary">Save Store Settings</button>
+              <button type="reset" class="btn btn-ghost">Reset</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'tax'): ?>
+      <div class="card">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-percent me-2"></i>Tax &amp; Billing Configuration</div></div>
+        <div class="card-body">
+          <form method="POST" class="settings-track-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="save_tax">
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="tMode">Tax Calculation Mode</label>
+                <select class="form-control" id="tMode" name="tax_mode">
+                  <option value="inclusive" <?= ($appCfg['tax_mode'] ?? 'inclusive') === 'inclusive' ? 'selected' : '' ?>>GST Inclusive (MRP includes GST)</option>
+                  <option value="exclusive" <?= ($appCfg['tax_mode'] ?? '') === 'exclusive' ? 'selected' : '' ?>>GST Exclusive</option>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label" for="tRate">Default GST Rate (%)</label>
+                <select class="form-control" id="tRate" name="default_gst_rate">
+                  <?php foreach ([0, 5, 12, 18, 28] as $gr): ?><option value="<?= $gr ?>" <?= (float)($appCfg['default_gst_rate'] ?? 12) == $gr ? 'selected' : '' ?>><?= $gr ?>%</option><?php endforeach; ?>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="tSplit">CGST / SGST / IGST Mode</label>
+                <select class="form-control" id="tSplit" name="gst_split_mode">
+                  <option value="cgst_sgst" <?= ($appCfg['gst_split_mode'] ?? 'cgst_sgst') === 'cgst_sgst' ? 'selected' : '' ?>>Intra-State (CGST + SGST)</option>
+                  <option value="igst" <?= ($appCfg['gst_split_mode'] ?? '') === 'igst' ? 'selected' : '' ?>>Inter-State (IGST)</option>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label" for="tPay">Default Payment Method</label>
+                <select class="form-control" id="tPay" name="default_pay_method">
+                  <?php foreach (['cash'=>'Cash','upi'=>'UPI','card'=>'Card','credit'=>'Credit / Due'] as $pk => $pl): ?>
+                    <option value="<?= $pk ?>" <?= ($appCfg['default_pay_method'] ?? 'cash') === $pk ? 'selected' : '' ?>><?= $pl ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+            </div>
+            <div class="d-flex flex-column gap-2 mb-3">
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="require_hsn" value="1" <?= ($appCfg['require_hsn'] ?? '0') === '1' ? 'checked' : '' ?>> Require HSN Code on medicine creation</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="enable_discounts" value="1" <?= ($appCfg['enable_discounts'] ?? '1') === '1' ? 'checked' : '' ?>> Enable POS invoice discounts</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="round_off_enabled" value="1" <?= ($appCfg['round_off_enabled'] ?? '1') === '1' ? 'checked' : '' ?>> Enable grand total round-off</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="allow_credit_sales" value="1" <?= ($appCfg['allow_credit_sales'] ?? '1') === '1' ? 'checked' : '' ?>> Allow Credit / Partial Due sales in POS</label>
+            </div>
+            <div class="flex gap-2"><button type="submit" class="btn btn-primary">Save Tax &amp; Billing</button><button type="reset" class="btn btn-ghost">Reset</button></div>
+          </form>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'invoice'): ?>
+      <div class="card">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-receipt me-2"></i>Invoice &amp; Receipt Configuration</div></div>
+        <div class="card-body">
+          <form method="POST" class="settings-track-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="save_invoice">
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="iFmt">Default Print Format</label>
+                <select class="form-control" id="iFmt" name="default_print_format">
+                  <option value="a5" <?= ($appCfg['default_print_format'] ?? 'a5') === 'a5' ? 'selected' : '' ?>>A5 Portrait Tax Invoice</option>
+                  <option value="80mm" <?= ($appCfg['default_print_format'] ?? '') === '80mm' ? 'selected' : '' ?>>80mm Thermal Receipt</option>
+                  <option value="58mm" <?= ($appCfg['default_print_format'] ?? '') === '58mm' ? 'selected' : '' ?>>58mm Thermal Receipt</option>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label">Print Preview</label>
+                <div class="flex gap-2"><a href="index.php?p=sales_hist" class="btn btn-ghost btn-sm">Open Sales History to Preview</a></div>
+              </div>
+            </div>
+            <div class="d-flex flex-column gap-2 mb-3">
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="auto_print_invoice" value="1" <?= ($appCfg['auto_print_invoice'] ?? '0') === '1' ? 'checked' : '' ?>> Automatically trigger print dialog after sale finalization</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="inv_show_logo" value="1" <?= ($appCfg['inv_show_logo'] ?? '1') === '1' ? 'checked' : '' ?>> Show Store Logo &amp; Business Header on invoices</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="inv_show_gst_breakup" value="1" <?= ($appCfg['inv_show_gst_breakup'] ?? '1') === '1' ? 'checked' : '' ?>> Show CGST / SGST breakdown</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="inv_show_batch_exp" value="1" <?= ($appCfg['inv_show_batch_exp'] ?? '1') === '1' ? 'checked' : '' ?>> Show Batch Number &amp; Expiry Date</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="inv_show_customer" value="1" <?= ($appCfg['inv_show_customer'] ?? '1') === '1' ? 'checked' : '' ?>> Show Customer details on receipt</label>
+            </div>
+            <div class="form-group"><label class="form-label" for="iFoot">Invoice Footer Message</label><input class="form-control" id="iFoot" name="inv_footer_msg" value="<?= e($appCfg['inv_footer_msg'] ?? '') ?>"></div>
+            <div class="form-group"><label class="form-label" for="iTerms">Terms &amp; Conditions</label><textarea class="form-control" id="iTerms" name="inv_terms" rows="2"><?= e($appCfg['inv_terms'] ?? '') ?></textarea></div>
+            <div class="flex gap-2"><button type="submit" class="btn btn-primary">Save Invoice Settings</button><button type="reset" class="btn btn-ghost">Reset</button></div>
+          </form>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'inventory'): ?>
+      <div class="card">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-boxes-stacked me-2"></i>Inventory Configuration</div></div>
+        <div class="card-body">
+          <form method="POST" class="settings-track-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="save_inventory">
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="invLow">Low Stock Threshold (Units)</label><input class="form-control" id="invLow" type="number" min="1" name="low_qty" value="<?= (int)($cfg['low_qty'] ?? LOW_QTY) ?>"></div>
+              <div class="form-group"><label class="form-label" for="invExp">Expiry Warning Window (Days)</label><input class="form-control" id="invExp" type="number" min="1" name="expiry_days" value="<?= (int)($cfg['expiry_days'] ?? EXPIRY_DAYS) ?>"></div>
+            </div>
+            <div class="d-flex flex-column gap-2 mb-3">
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="fefo_enabled" value="1" <?= ($appCfg['fefo_enabled'] ?? '1') === '1' ? 'checked' : '' ?>> Enable FEFO (First Expired, First Out) automatic batch selection in POS</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="block_expired_sale" value="1" <?= ($appCfg['block_expired_sale'] ?? '1') === '1' ? 'checked' : '' ?>> Prevent selling expired batches in POS</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="block_negative_stock" value="1" <?= ($appCfg['block_negative_stock'] ?? '1') === '1' ? 'checked' : '' ?>> Prevent negative stock deductions</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="near_expiry_notify" value="1" <?= ($appCfg['near_expiry_notify'] ?? '1') === '1' ? 'checked' : '' ?>> Enable daily near-expiry notifications</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="stock_adj_approval" value="1" <?= ($appCfg['stock_adj_approval'] ?? '0') === '1' ? 'checked' : '' ?>> Require admin approval for manual stock adjustments</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="po_auto_update_mrp" value="1" <?= ($appCfg['po_auto_update_mrp'] ?? '1') === '1' ? 'checked' : '' ?>> Update batch MRP &amp; selling price on Purchase Order receipt</label>
+            </div>
+            <div class="flex gap-2"><button type="submit" class="btn btn-primary">Save Inventory Settings</button><button type="reset" class="btn btn-ghost">Reset</button></div>
+          </form>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'email'): ?>
+      <div class="card mb-3">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-envelope me-2"></i>SMTP &amp; Notification Configuration</div></div>
+        <div class="card-body">
+          <form method="POST" class="settings-track-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="save_email">
+            <div class="form-row-3">
+              <div class="form-group"><label class="form-label" for="smHost">SMTP Host</label><input class="form-control" id="smHost" name="smtp_host" value="<?= e($cfg['smtp_host'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="smPort">SMTP Port</label><input class="form-control" id="smPort" type="number" name="smtp_port" value="<?= (int)($cfg['smtp_port'] ?? 587) ?>"></div>
+              <div class="form-group"><label class="form-label" for="smSec">Encryption</label>
+                <select class="form-control" id="smSec" name="smtp_secure">
+                  <?php foreach (['tls'=>'STARTTLS (587)','ssl'=>'SSL/TLS (465)','none'=>'None'] as $sk => $sl): ?>
+                    <option value="<?= $sk ?>" <?= ($cfg['smtp_secure'] ?? 'tls') === $sk ? 'selected' : '' ?>><?= $sl ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="smUser">SMTP Username</label><input class="form-control" id="smUser" name="smtp_user" value="<?= e($cfg['smtp_user'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="smPass">SMTP Password</label><input class="form-control" id="smPass" type="password" name="smtp_pass" value="" placeholder="<?= !empty($cfg['smtp_pass']) ? '•••••••• (Encrypted — leave blank to keep)' : 'Enter SMTP password' ?>" autocomplete="new-password"></div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label" for="smFrom">From Email</label><input class="form-control" id="smFrom" type="email" name="smtp_from" value="<?= e($cfg['smtp_from'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label" for="smName">Sender Name</label><input class="form-control" id="smName" name="smtp_name" value="<?= e($cfg['smtp_name'] ?? '') ?>"></div>
+            </div>
+            <div class="form-group"><label class="form-label" for="emTpl">Notification Subject Template</label><input class="form-control" id="emTpl" name="email_tpl_subject" value="<?= e($appCfg['email_tpl_subject'] ?? '[{store_name}] Notification Alert') ?>"></div>
+            <div class="d-flex flex-column gap-2 mb-3">
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="notify_low_stock" value="1" <?= ($appCfg['notify_low_stock'] ?? '1') === '1' ? 'checked' : '' ?>> Low-stock email alerts</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="notify_expiry_alerts" value="1" <?= ($appCfg['notify_expiry_alerts'] ?? '1') === '1' ? 'checked' : '' ?>> Expiry warning alerts</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="notify_purchase_orders" value="1" <?= ($appCfg['notify_purchase_orders'] ?? '1') === '1' ? 'checked' : '' ?>> Purchase order supplier notifications</label>
+              <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="notify_payment_due" value="1" <?= ($appCfg['notify_payment_due'] ?? '0') === '1' ? 'checked' : '' ?>> Customer payment due reminders</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Email Settings</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr"><div class="card-title">Send Test Email</div></div>
+        <div class="card-body">
+          <form method="POST" class="flex gap-2 flex-wrap items-end">
+            <?= csrfField() ?><input type="hidden" name="action" value="smtp_test">
+            <div style="flex:1;min-width:220px"><label class="form-label" for="tEmail">Recipient Email</label><input class="form-control" id="tEmail" type="email" name="test_email" required placeholder="you@example.com"></div>
+            <button type="submit" class="btn btn-ghost">Send Test Email</button>
+          </form>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'backup'):
+      $bLogs = $pdo ? $pdo->query("SELECT * FROM backup_logs ORDER BY id DESC LIMIT 15")->fetchAll(PDO::FETCH_ASSOC) : [];
+    ?>
+      <div class="card mb-3">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-database me-2"></i>Database &amp; Files Backup</div></div>
+        <div class="card-body">
+          <div class="flex gap-2 flex-wrap">
+            <a href="index.php?p=settings&amp;section=backup&amp;action=backup_mysql" class="btn btn-primary btn-sm"><i class="fa-solid fa-download me-1"></i> Full SQL Backup (.sql)</a>
+            <a href="index.php?p=settings&amp;section=backup&amp;action=backup_snapshot" class="btn btn-ghost btn-sm"><i class="fa-solid fa-shield-halved me-1"></i> Verifiable Snapshot (.json)</a>
+            <a href="index.php?p=settings&amp;section=backup&amp;action=backup_full_zip" class="btn btn-ghost btn-sm"><i class="fa-solid fa-file-zipper me-1"></i> Full Backup (DB + Uploads .zip)</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-3">
+        <div class="col-md-6">
+          <div class="card h-100"><div class="card-hdr"><div class="card-title">Verify Backup Integrity</div></div><div class="card-body">
+            <form method="POST" enctype="multipart/form-data">
+              <?= csrfField() ?><input type="hidden" name="action" value="verify_backup">
+              <div class="form-group"><label class="form-label">Select Snapshot (.json)</label><input type="file" name="backup_file" class="form-control" accept=".json" required></div>
+              <button type="submit" class="btn btn-ghost btn-sm">Verify SHA-256 Checksum</button>
+            </form>
+          </div></div>
+        </div>
+        <div class="col-md-6">
+          <div class="card h-100"><div class="card-hdr"><div class="card-title">Safe Snapshot Restore</div></div><div class="card-body">
+            <div class="alert alert-info mb-2"><span class="alert-body text-xs">Arbitrary .sql uploads are blocked. Only SHA-256 verified BarakMediQ JSON snapshots are permitted, with automatic pre-restore backup.</span></div>
+            <form method="POST" enctype="multipart/form-data">
+              <?= csrfField() ?><input type="hidden" name="action" value="safe_restore">
+              <div class="form-group"><label class="form-label">Verified Snapshot (.json)</label><input type="file" name="restore_file" class="form-control" accept=".json" required></div>
+              <label class="flex items-center gap-2 text-xs mb-2"><input type="checkbox" name="confirm_restore" value="1" required> I confirm restoring from this verified snapshot (creates pre-restore backup)</label>
+              <button type="submit" class="btn btn-danger btn-sm">Restore Verified Snapshot</button>
+            </form>
+          </div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr"><div class="card-title">Backup &amp; Restore History</div></div>
+        <div class="card-body p0">
+          <?php if (empty($bLogs)): ?><div class="empty-state" style="padding:24px"><p>No backup or restore events recorded yet.</p></div>
+          <?php else: ?><div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>Type</th><th>File</th><th class="tr">Size</th><th>SHA-256</th><th>Status</th></tr></thead><tbody>
+            <?php foreach ($bLogs as $bl): ?>
+              <tr>
+                <td class="text-xs"><?= dateTimeF((string)$bl['created_at']) ?></td>
+                <td><span class="chip chip-blue"><?= e($bl['backup_type']) ?></span></td>
+                <td class="text-sm"><?= e($bl['filename']) ?></td>
+                <td class="tr text-xs"><?= round((int)$bl['file_size'] / 1024, 1) ?> KB</td>
+                <td class="text-xs mono"><?= e(substr((string)$bl['sha256_hash'], 0, 12)) ?>...</td>
+                <td><span class="chip <?= $bl['status'] === 'completed' ? 'chip-green' : 'chip-red' ?>"><?= e($bl['status']) ?></span></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody></table></div><?php endif; ?>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'system'):
+      $mysqlVer = $pdo ? (string)$pdo->query("SELECT VERSION()")->fetchColumn() : 'N/A';
+      $secLogs = $db->table('activity_logs');
+      usort($secLogs, fn($a, $b) => ($b['id'] ?? 0) <=> ($a['id'] ?? 0));
+      $secLogs = array_slice($secLogs, 0, 10);
+    ?>
+      <div class="card mb-3">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-server me-2"></i>System Information &amp; Health</div></div>
+        <div class="card-body">
+          <div class="dash-mini-grid mb-3">
+            <div class="dash-mini-stat"><div class="dash-mini-lbl">Application</div><div class="dash-mini-val"><?= APP_NAME ?> v<?= APP_VERSION ?></div></div>
+            <div class="dash-mini-stat"><div class="dash-mini-lbl">PHP Version</div><div class="dash-mini-val"><?= PHP_VERSION ?></div></div>
+            <div class="dash-mini-stat"><div class="dash-mini-lbl">MySQL Version</div><div class="dash-mini-val"><?= e($mysqlVer) ?></div></div>
+            <div class="dash-mini-stat"><div class="dash-mini-lbl">Data Dir Writable</div><div class="dash-mini-val"><?= is_writable(DATA_DIR) ? 'Yes (OK)' : 'No' ?></div></div>
+          </div>
+          <div class="flex gap-2 flex-wrap">
+            <form method="POST"><?= csrfField() ?><input type="hidden" name="action" value="clear_cache"><button type="submit" class="btn btn-ghost btn-sm">Clear Runtime Cache</button></form>
+            <a href="index.php?p=software_update" class="btn btn-ghost btn-sm">Software Updates</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-3">
+        <div class="col-md-6">
+          <div class="card h-100"><div class="card-hdr"><div class="card-title">Maintenance Mode</div></div><div class="card-body">
+            <form method="POST" class="settings-track-form">
+              <?= csrfField() ?><input type="hidden" name="action" value="save_system">
+              <label class="flex items-center gap-2 text-sm mb-2"><input type="checkbox" name="maintenance_mode" value="1" <?= ($appCfg['maintenance_mode'] ?? '0') === '1' ? 'checked' : '' ?>> Enable Maintenance Mode</label>
+              <div class="form-group"><label class="form-label">Maintenance Notice</label><input class="form-control" name="maintenance_msg" value="<?= e($appCfg['maintenance_msg'] ?? '') ?>"></div>
+              <button type="submit" class="btn btn-primary btn-sm">Save Maintenance Settings</button>
+            </form>
+          </div></div>
+        </div>
+        <div class="col-md-6">
+          <div class="card h-100"><div class="card-hdr"><div class="card-title">Change Admin Password</div></div><div class="card-body">
+            <form method="POST">
+              <?= csrfField() ?><input type="hidden" name="action" value="password">
+              <div class="form-group"><label class="form-label">Current Password</label><input class="form-control" type="password" name="old_pw" required></div>
+              <div class="form-group"><label class="form-label">New Password (min 6 chars)</label><input class="form-control" type="password" name="new_pw" minlength="6" required></div>
+              <div class="form-group"><label class="form-label">Confirm Password</label><input class="form-control" type="password" name="conf_pw" minlength="6" required></div>
+              <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+            </form>
+          </div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr"><div class="card-title">Recent Security &amp; Audit Logs</div></div>
+        <div class="card-body p0">
+          <div class="table-wrap"><table class="tbl"><thead><tr><th>Time</th><th>Action</th><th>Status</th><th>Details</th></tr></thead><tbody>
+            <?php foreach ($secLogs as $sl): ?>
+              <tr><td class="text-xs"><?= dateTimeF((string)($sl['created_at'] ?? '')) ?></td><td class="text-sm fw-600"><?= e($sl['action'] ?? '') ?></td><td><span class="chip <?= ($sl['status'] ?? '') === 'success' ? 'chip-green' : 'chip-red' ?>"><?= e($sl['status'] ?? '') ?></span></td><td class="text-xs"><?= e($sl['details'] ?? '') ?></td></tr>
+            <?php endforeach; ?>
+          </tbody></table></div>
+        </div>
+      </div>
+
+    <?php elseif ($sec === 'integrations'): ?>
+      <div class="card">
+        <div class="card-hdr"><div class="card-title"><i class="fa-solid fa-plug me-2"></i>Integrations</div></div>
+        <div class="card-body">
+          <form method="POST" class="settings-track-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="save_integrations">
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label">Barcode Scanner Mode</label>
+                <select class="form-control" name="barcode_scanner_mode">
+                  <option value="keyboard_wedge" <?= ($appCfg['barcode_scanner_mode'] ?? 'keyboard_wedge') === 'keyboard_wedge' ? 'selected' : '' ?>>USB / Bluetooth HID Wedge</option>
+                  <option value="manual" <?= ($appCfg['barcode_scanner_mode'] ?? '') === 'manual' ? 'selected' : '' ?>>Manual Entry</option>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label">UPI Merchant VPA</label><input class="form-control" name="upi_vpa" value="<?= e($appCfg['upi_vpa'] ?? '') ?>" placeholder="pharmacy@okaxis"></div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label">WhatsApp API Endpoint</label><input class="form-control" name="whatsapp_api_url" value="<?= e($appCfg['whatsapp_api_url'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label">WhatsApp API Token</label><input class="form-control" type="password" name="whatsapp_api_token" value="" placeholder="<?= !empty($appCfg['whatsapp_api_token_has_secret']) ? '•••••••• (Encrypted — leave blank to keep)' : 'Enter API token' ?>" autocomplete="new-password"></div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group"><label class="form-label">SMS Gateway URL</label><input class="form-control" name="sms_gateway_url" value="<?= e($appCfg['sms_gateway_url'] ?? '') ?>"></div>
+              <div class="form-group"><label class="form-label">SMS API Key</label><input class="form-control" type="password" name="sms_api_key" value="" placeholder="<?= !empty($appCfg['sms_api_key_has_secret']) ? '•••••••• (Encrypted — leave blank to keep)' : 'Enter API key' ?>" autocomplete="new-password"></div>
+            </div>
+            <div class="form-group"><label class="form-label">Accounting Export Format</label>
+              <select class="form-control" name="accounting_export_fmt">
+                <option value="csv_standard" <?= ($appCfg['accounting_export_fmt'] ?? 'csv_standard') === 'csv_standard' ? 'selected' : '' ?>>Standard CSV</option>
+                <option value="xlsx" <?= ($appCfg['accounting_export_fmt'] ?? '') === 'xlsx' ? 'selected' : '' ?>>Excel (.xlsx)</option>
+              </select>
+            </div>
+            <div class="flex gap-2"><button type="submit" class="btn btn-primary">Save Integrations</button><button type="reset" class="btn btn-ghost">Reset</button></div>
+          </form>
+        </div>
+      </div>
+    <?php endif; ?>
+
   </div>
-
-</div><!-- end right column -->
-</div><!-- end grid -->
-
+</div>
 
 <script>
-function testMigration(){
-  var btn=document.getElementById('migTestBtn');
-  var res=document.getElementById('migResult');
-  if(!btn||!res) return;
-  btn.disabled=true; btn.textContent='Testing...';
-  res.style.display='block';
-  res.innerHTML='<div class="alert alert-info"><span class="alert-body">Connecting...</span></div>';
-  var url='index.php?p=settings&action=test_migration'
-    +'&host='+encodeURIComponent(document.getElementById('mig_host').value)
-    +'&port='+encodeURIComponent(document.getElementById('mig_port').value)
-    +'&name='+encodeURIComponent(document.getElementById('mig_name').value)
-    +'&user='+encodeURIComponent(document.getElementById('mig_user').value)
-    +'&pass='+encodeURIComponent(document.getElementById('mig_pass').value);
-  fetch(url).then(r=>r.json()).then(d=>{
-    res.innerHTML=d.ok
-      ?'<div class="alert alert-success"><span class="alert-body">'+d.msg+'</span></div>'
-      :'<div class="alert alert-danger"><span class="alert-body">'+d.msg+'</span></div>';
-    if(d.ok) document.getElementById('migStartBtn').disabled=false;
-    btn.disabled=false; btn.textContent='Test Connection';
-  }).catch(e=>{
-    res.innerHTML='<div class="alert alert-danger"><span class="alert-body">Error: '+e.message+'</span></div>';
-    btn.disabled=false; btn.textContent='Test Connection';
+document.addEventListener('DOMContentLoaded', function () {
+  var isDirty = false;
+  document.querySelectorAll('.settings-track-form').forEach(function (form) {
+    form.addEventListener('input', function () { isDirty = true; });
+    form.addEventListener('change', function () { isDirty = true; });
+    form.addEventListener('submit', function () { isDirty = false; });
+    form.addEventListener('reset', function () { isDirty = false; });
   });
-}
-function startMigration(){
-  if(!confirm('This will migrate ALL your JSON data to MySQL and switch storage. Your JSON files will remain as backup.\n\nProceed?')) return;
-  var btn=document.getElementById('migStartBtn');
-  var res=document.getElementById('migResult');
-  btn.disabled=true; btn.textContent='Migrating...';
-  res.style.display='block';
-  res.innerHTML='<div class="alert alert-info"><span class="alert-body">Migration in progress — please wait...</span></div>';
-
-  var fd=new FormData();
-  fd.append('action','do_migration');
-  var csrfEl = document.querySelector('input[name=csrf_token]');
-  if(!csrfEl){res.innerHTML='<div class="alert alert-danger"><span class="alert-body">Security token missing. Please reload the page.</span></div>';btn.disabled=false;btn.textContent='Migrate All Data to MySQL';return;}
-  fd.append('csrf_token', csrfEl.value);
-  fd.append('host', document.getElementById('mig_host').value);
-  fd.append('port', document.getElementById('mig_port').value);
-  fd.append('name', document.getElementById('mig_name').value);
-  fd.append('user', document.getElementById('mig_user').value);
-  fd.append('pass', document.getElementById('mig_pass').value);
-
-  fetch('index.php?p=settings', {method:'POST', body:fd})
-    .then(r=>r.json())
-    .then(d=>{
-      if(d.ok){
-        res.innerHTML='<div class="alert alert-success"><span class="alert-body"><strong>'+d.msg+'</strong></span></div>';
-        setTimeout(()=>location.reload(), 2500);
-      } else {
-        res.innerHTML='<div class="alert alert-danger"><span class="alert-body">'+d.msg+'</span></div>';
-        btn.disabled=false; btn.textContent='Migrate All Data to MySQL';
+  window.addEventListener('beforeunload', function (e) {
+    if (isDirty) { e.preventDefault(); e.returnValue = ''; }
+  });
+  document.querySelectorAll('.settings-nav-item').forEach(function (lnk) {
+    lnk.addEventListener('click', function (e) {
+      if (isDirty && !confirm('You have unsaved changes. Leave this section without saving?')) {
+        e.preventDefault();
       }
-    }).catch(e=>{
-      res.innerHTML='<div class="alert alert-danger"><span class="alert-body">Error: '+e.message+'</span></div>';
-      btn.disabled=false; btn.textContent='Migrate All Data to MySQL';
     });
-}
+  });
+});
 </script>
 
-<?php adminFooter();?>
+<?php adminFooter(); ?>

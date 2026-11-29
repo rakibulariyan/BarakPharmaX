@@ -197,7 +197,27 @@ function adminHeader(string $title, string $activePage = ''): void {
 }
 
 function adminFooter(): void {
-    echo '</main></div></div>';
+    $cfg       = getSettings();
+    $storeName = $cfg['store_name'] ?? APP_NAME;
+    $storeE    = htmlspecialchars($storeName, ENT_QUOTES);
+    $verE      = htmlspecialchars(APP_VERSION, ENT_QUOTES);
+    $authorE   = htmlspecialchars(APP_AUTHOR, ENT_QUOTES);
+    $year      = date('Y');
+
+    echo '</main>';
+    echo '<footer class="erp-global-footer no-print" id="erpGlobalFooter" aria-label="Application Footer">';
+    echo '<div class="erp-footer-inner">';
+    echo '<div class="erp-footer-left">';
+    echo '<span>&copy; ' . $year . ' <strong>' . $storeE . '</strong></span>';
+    echo '<span class="erp-footer-sep">&bull;</span>';
+    echo '<span class="erp-footer-ver">BarakMediQ ERP v' . $verE . '</span>';
+    echo '</div>';
+    echo '<div class="erp-footer-right">';
+    echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <strong>' . $authorE . '</strong></span>';
+    echo '</div>';
+    echo '</div>';
+    echo '</footer>';
+    echo '</div></div>';
     // Global Search Modal
     echo '<div class="modal-overlay no-print" id="erpSearchModal" aria-labelledby="erpSearchTitle"><div class="modal"><div class="modal-hdr"><span class="modal-title" id="erpSearchTitle"><i class="fa-solid fa-magnifying-glass me-2"></i>Quick Navigation</span><button type="button" class="modal-x" aria-label="Close" onclick="closeModal(\'erpSearchModal\')">&#x2715;</button></div><div class="modal-body">';
     echo '<input type="search" class="form-control mb-2" placeholder="Type a module name (e.g. POS, Medicines, Reports)..." oninput="filterErpNav(this.value)" aria-label="Filter modules">';
