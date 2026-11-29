@@ -592,12 +592,15 @@ function expGetOverviewStats(PDO $pdo, string $start, string $end): array {
     $paidAmt    = (float)$pdo->query("SELECT COALESCE(SUM(paid_amount),0) FROM expenses WHERE payment_status IN ('paid','partially_paid')")->fetchColumn();
     $overdueAmt = (float)$pdo->query("SELECT COALESCE(SUM(balance_amount),0) FROM expenses WHERE payment_status = 'overdue'")->fetchColumn();
 
-    // Date-filtered period stats
+    // Date-filtered period stats (strictly consistent with [$start, $end])
     $pStmt = $pdo->prepare("
         SELECT
             COALESCE(SUM(CASE WHEN {$realizedSql} THEN total_amount ELSE 0 END), 0) AS period_total,
             COALESCE(SUM(CASE WHEN payment_status IN ('paid','partially_paid') THEN paid_amount ELSE 0 END), 0) AS period_paid,
-            COALESCE(SUM(CASE WHEN payment_status IN ('pending_approval','approved','partially_paid','overdue') THEN balance_amount ELSE 0 END), 0) AS period_unpaid,
+            COALESCE(SUM(CASE WHEN payment_status IN ('pending_approval','approved','partially_paid') THEN balance_amount ELSE 0 END), 0) AS period_pending,
+            COALESCE(SUM(CASE WHEN payment_status = 'pending_approval' THEN total_amount ELSE 0 END), 0) AS period_pending_approval,
+            COALESCE(SUM(CASE WHEN payment_status IN ('approved','partially_paid') THEN balance_amount ELSE 0 END), 0) AS period_approved_unpaid,
+            COALESCE(SUM(CASE WHEN payment_status = 'overdue' THEN balance_amount ELSE 0 END), 0) AS period_overdue,
             COUNT(CASE WHEN {$realizedSql} THEN 1 END) AS period_count
         FROM expenses
         WHERE expense_date BETWEEN ? AND ?
@@ -617,24 +620,16 @@ function expGetOverviewStats(PDO $pdo, string $start, string $end): array {
     $catStmt->execute([$start, $end]);
     $byCat = $catStmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // Payment method breakdown in selected date range (actual payments recorded)
-    $pmStmt = $pdo->prepare("
-        SELECT payment_method, COALESCE(SUM(amount), 0) AS pm_total
-        FROM expense_payments
-        WHERE entry_type = 'payment' AND payment_date BETWEEN ? AND ?
-        GROUP BY payment_method
-        ORDER BY pm_total DESC
-    ");
-    $pmStmt->execute([$start, $end]);
-    $byMethod = $pmStmt->fetchAll(PDO::FETCH_ASSOC);
-
-    // Trend series in selected date range
+    // Trend series in selected date range (daily <= 31 days, monthly > 31 days)
+    $daysSpan = (int)(new DateTime($start))->diff(new DateTime($end))->days + 1;
+    $trendGran = $daysSpan > 31 ? 'monthly' : 'daily';
+    $grpExpr = $trendGran === 'monthly' ? "DATE_FORMAT(expense_date, '%Y-%m')" : "expense_date";
     $tStmt = $pdo->prepare("
-        SELECT expense_date, COALESCE(SUM(total_amount), 0) AS dt_total
+        SELECT {$grpExpr} AS grp, COALESCE(SUM(total_amount), 0) AS dt_total
         FROM expenses
         WHERE {$realizedSql} AND expense_date BETWEEN ? AND ?
-        GROUP BY expense_date
-        ORDER BY expense_date ASC
+        GROUP BY grp
+        ORDER BY grp ASC
     ");
     $tStmt->execute([$start, $end]);
     $trendRows = $tStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -659,8 +654,8 @@ function expGetOverviewStats(PDO $pdo, string $start, string $end): array {
         'highest_category' => $byCat[0] ?? null,
         'period'           => $periodRow,
         'by_category'      => $byCat,
-        'by_method'        => $byMethod,
         'trend'            => $trendRows,
+        'trend_gran'       => $trendGran,
         'monthly'          => $monthlyRows,
     ];
 }

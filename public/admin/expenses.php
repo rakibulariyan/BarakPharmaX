@@ -281,78 +281,293 @@ adminHeader('Operating Expenses', 'expenses');
 </div>
 
 <?php if ($tab === 'overview'):
-  $preset = get('preset', 'last30');
+  $preset = get('preset', 'today');
+  $allowedOvPresets = ['today','yesterday','last7','last30','this_month','last_month','this_year','custom'];
+  if (!in_array($preset, $allowedOvPresets, true)) $preset = 'today';
+
   $todayDt = new DateTime('today');
-  $end = $todayDt->format('Y-m-d');
-  $start = (clone $todayDt)->modify('-29 days')->format('Y-m-d');
-  if ($preset === 'today') $start = $end;
-  elseif ($preset === 'yesterday') { $start = $end = (clone $todayDt)->modify('-1 day')->format('Y-m-d'); }
-  elseif ($preset === 'last7') $start = (clone $todayDt)->modify('-6 days')->format('Y-m-d');
-  elseif ($preset === 'this_month') $start = $todayDt->format('Y-m-01');
-  elseif ($preset === 'last_month') { $start = (clone $todayDt)->modify('first day of last month')->format('Y-m-d'); $end = (clone $todayDt)->modify('last day of last month')->format('Y-m-d'); }
-  elseif ($preset === 'this_year') $start = $todayDt->format('Y-01-01');
-  elseif ($preset === 'custom' && expValidDate(get('fd')) && expValidDate(get('td')) && get('fd') <= get('td')) {
-      $start = get('fd'); $end = get('td');
+  $todayS  = $todayDt->format('Y-m-d');
+  $start   = $todayS;
+  $end     = $todayS;
+  $ovErr   = '';
+  $pLabel  = 'Today (' . $todayDt->format('d M Y') . ')';
+
+  if ($preset === 'yesterday') {
+      $y = (clone $todayDt)->modify('-1 day');
+      $start = $end = $y->format('Y-m-d');
+      $pLabel = 'Yesterday (' . $y->format('d M Y') . ')';
+  } elseif ($preset === 'last7') {
+      $start = (clone $todayDt)->modify('-6 days')->format('Y-m-d');
+      $pLabel = 'Last 7 Days';
+  } elseif ($preset === 'last30') {
+      $start = (clone $todayDt)->modify('-29 days')->format('Y-m-d');
+      $pLabel = 'Last 30 Days';
+  } elseif ($preset === 'this_month') {
+      $start = $todayDt->format('Y-m-01');
+      $pLabel = 'This Month (' . $todayDt->format('M Y') . ')';
+  } elseif ($preset === 'last_month') {
+      $s = (clone $todayDt)->modify('first day of last month');
+      $e = (clone $s)->modify('last day of this month');
+      $start = $s->format('Y-m-d');
+      $end   = $e->format('Y-m-d');
+      $pLabel = 'Last Month (' . $s->format('M Y') . ')';
+  } elseif ($preset === 'this_year') {
+      $start = $todayDt->format('Y-01-01');
+      $pLabel = 'This Year (' . $todayDt->format('Y') . ')';
+  } elseif ($preset === 'custom') {
+      $rFd = trim(get('fd', ''));
+      $rTd = trim(get('td', ''));
+      if (!expValidDate($rFd) || !expValidDate($rTd)) {
+          $ovErr = 'Please enter valid From and To dates (YYYY-MM-DD).';
+      } elseif ($rFd > $rTd) {
+          $ovErr = 'From Date cannot be later than To Date.';
+      } else {
+          $start = $rFd; $end = $rTd;
+          $pLabel = date('d M Y', strtotime($start)) . ' – ' . date('d M Y', strtotime($end));
+      }
   }
+
   $ov = expGetOverviewStats($pdo, $start, $end);
+  $per = $ov['period'];
+  $pTotal   = round((float)($per['period_total'] ?? 0), 2);
+  $pPaid    = round((float)($per['period_paid'] ?? 0), 2);
+  $pPending = round((float)($per['period_pending'] ?? 0), 2);
+  $pOverdue = round((float)($per['period_overdue'] ?? 0), 2);
+  $pCount   = (int)($per['period_count'] ?? 0);
+
+  $statusSeries = [
+      'Paid'             => $pPaid,
+      'Pending Approval' => round((float)($per['period_pending_approval'] ?? 0), 2),
+      'Approved Unpaid'  => round((float)($per['period_approved_unpaid'] ?? 0), 2),
+      'Overdue'          => $pOverdue,
+  ];
+  $hasTrend   = !empty($ov['trend']) && array_sum(array_map('floatval', array_column($ov['trend'], 'dt_total'))) > 0;
+  $hasCat     = !empty($ov['by_category']) && array_sum(array_map('floatval', array_column($ov['by_category'], 'cat_total'))) > 0;
+  $hasStatus  = array_sum($statusSeries) > 0;
+  $hasMonthly = !empty($ov['monthly']) && array_sum(array_map('floatval', array_column($ov['monthly'], 'm_total'))) > 0;
 ?>
+  <!-- Compact Horizontal Reporting Period Selector -->
   <div class="dash-filter-bar mb-3">
     <div class="dash-filter-top">
-      <div class="dash-presets">
+      <div class="dash-presets" role="tablist" aria-label="Expense Reporting Period">
         <?php foreach (['today'=>'Today','yesterday'=>'Yesterday','last7'=>'Last 7 Days','last30'=>'Last 30 Days','this_month'=>'This Month','last_month'=>'Last Month','this_year'=>'This Year'] as $pk => $pl): ?>
-          <a href="index.php?p=expenses&tab=overview&preset=<?= $pk ?>" class="dash-preset-btn <?= $preset === $pk ? 'active' : '' ?>"><?= $pl ?></a>
+          <a href="index.php?p=expenses&tab=overview&preset=<?= $pk ?>" class="dash-preset-btn <?= $preset === $pk ? 'active' : '' ?>" aria-pressed="<?= $preset === $pk ? 'true' : 'false' ?>"><?= $pl ?></a>
         <?php endforeach; ?>
+        <button type="button" id="expOvCustomBtn" class="dash-preset-btn <?= $preset === 'custom' ? 'active' : '' ?>" aria-pressed="<?= $preset === 'custom' ? 'true' : 'false' ?>">Custom</button>
       </div>
-      <form method="GET" class="flex gap-2 items-center flex-wrap">
-        <input type="hidden" name="p" value="expenses"><input type="hidden" name="tab" value="overview"><input type="hidden" name="preset" value="custom">
-        <input type="date" name="fd" class="form-control form-control-sm" value="<?= e($start) ?>">
-        <input type="date" name="td" class="form-control form-control-sm" value="<?= e($end) ?>">
-        <button type="submit" class="btn btn-primary btn-sm">Apply</button>
-      </form>
+      <div class="dash-range-meta">
+        <span class="dash-range-pill"><i class="fa-regular fa-calendar"></i> <?= e($pLabel) ?></span>
+      </div>
+    </div>
+
+    <form method="GET" id="expOvCustomForm" class="dash-custom-box <?= $preset === 'custom' ? 'open' : '' ?>" onsubmit="return validateExpOvDates()">
+      <input type="hidden" name="p" value="expenses"><input type="hidden" name="tab" value="overview"><input type="hidden" name="preset" value="custom">
+      <div class="dash-custom-field">
+        <label for="expOvFd">From Date</label>
+        <input type="date" id="expOvFd" name="fd" value="<?= e($start) ?>" required>
+      </div>
+      <div class="dash-custom-field">
+        <label for="expOvTd">To Date</label>
+        <input type="date" id="expOvTd" name="td" value="<?= e($end) ?>" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+      <a href="index.php?p=expenses&tab=overview&preset=today" class="btn btn-ghost btn-sm">Reset</a>
+    </form>
+
+    <div id="expOvErr" class="alert alert-danger mb-0" role="alert" style="<?= $ovErr ? '' : 'display:none' ?>">
+      <span class="alert-body" id="expOvErrText"><?= e($ovErr) ?></span>
+      <button type="button" class="alert-close" aria-label="Close" onclick="this.parentElement.style.display='none'">&#x2715;</button>
     </div>
   </div>
 
+  <!-- Selected-Period KPI Grid (All 4 Cards Use Identical Period) -->
+  <div class="erp-section-label">Selected Period &mdash; <?= e($pLabel) ?></div>
   <div class="row g-3 mb-3">
-    <div class="col-6 col-xl-3"><div class="stat s-blue erp-kpi-card"><div class="stat-lbl">Today</div><div class="stat-val"><?= money($ov['today_total']) ?></div></div></div>
-    <div class="col-6 col-xl-3"><div class="stat s-navy erp-kpi-card"><div class="stat-lbl">This Month</div><div class="stat-val"><?= money($ov['month_total']) ?></div></div></div>
-    <div class="col-6 col-xl-3"><div class="stat s-purple erp-kpi-card"><div class="stat-lbl">This Year</div><div class="stat-val"><?= money($ov['year_total']) ?></div></div></div>
-    <div class="col-6 col-xl-3"><div class="stat s-teal erp-kpi-card"><div class="stat-lbl">Highest Category (Period)</div><div class="stat-val" style="font-size:1.05rem"><?= e($ov['highest_category']['name'] ?? '—') ?></div><div class="stat-note"><?= $ov['highest_category'] ? money($ov['highest_category']['cat_total']) : 'No data' ?></div></div></div>
-    <div class="col-6 col-xl-4"><div class="stat s-green erp-kpi-card"><div class="stat-lbl">Paid Expenses (All-Time)</div><div class="stat-val"><?= money($ov['paid_total']) ?></div></div></div>
-    <div class="col-6 col-xl-4"><div class="stat s-orange erp-kpi-card"><div class="stat-lbl">Pending / Approved Unpaid</div><div class="stat-val"><?= money($ov['pending_total']) ?></div></div></div>
-    <div class="col-6 col-xl-4"><div class="stat s-red erp-kpi-card"><div class="stat-lbl">Overdue Expenses</div><div class="stat-val"><?= money($ov['overdue_total']) ?></div></div></div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="stat s-blue erp-kpi-card">
+        <div><div class="stat-lbl">Total Expenses</div></div>
+        <div><div class="stat-val"><?= money($pTotal) ?></div><div class="stat-note"><?= $pCount ?> realized record(s)</div></div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="stat s-green erp-kpi-card">
+        <div><div class="stat-lbl">Paid Expenses</div></div>
+        <div><div class="stat-val"><?= money($pPaid) ?></div><div class="stat-note">Disbursed in period</div></div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="stat s-orange erp-kpi-card">
+        <div><div class="stat-lbl">Pending / Approved Unpaid</div></div>
+        <div><div class="stat-val"><?= money($pPending) ?></div><div class="stat-note">Awaiting approval or payment</div></div>
+      </div>
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+      <div class="stat s-red erp-kpi-card">
+        <div><div class="stat-lbl">Overdue Expenses</div></div>
+        <div><div class="stat-val"><?= money($pOverdue) ?></div><div class="stat-note">Past due date &amp; unpaid</div></div>
+      </div>
+    </div>
   </div>
 
+  <!-- Highest Category + Calendar Reference Strip -->
   <div class="row g-3 mb-3">
-    <div class="col-12 col-lg-6"><div class="card h-100"><div class="card-hdr"><div class="card-title">Expense Trend (<?= e($start) ?> to <?= e($end) ?>)</div></div><div class="card-body"><div style="height:220px"><canvas id="expTrendCanvas"></canvas></div></div></div></div>
-    <div class="col-12 col-lg-6"><div class="card h-100"><div class="card-hdr"><div class="card-title">Category-wise Expenditure</div></div><div class="card-body"><div style="height:220px"><canvas id="expCatCanvas"></canvas></div></div></div></div>
-    <div class="col-12 col-lg-6"><div class="card h-100"><div class="card-hdr"><div class="card-title">Payment-Method Breakdown</div></div><div class="card-body"><div style="height:220px"><canvas id="expPmCanvas"></canvas></div></div></div></div>
-    <div class="col-12 col-lg-6"><div class="card h-100"><div class="card-hdr"><div class="card-title">Monthly Expense Comparison (Last 6 Months)</div></div><div class="card-body"><div style="height:220px"><canvas id="expMonthCanvas"></canvas></div></div></div></div>
+    <div class="col-12 col-md-4">
+      <div class="stat s-teal erp-kpi-card">
+        <div class="stat-lbl">Highest Expense Category (Selected Period)</div>
+        <div class="stat-val" style="font-size:1.05rem"><?= e($ov['highest_category']['name'] ?? '—') ?></div>
+        <div class="stat-note"><?= $ov['highest_category'] ? money($ov['highest_category']['cat_total']) . ' (' . (int)$ov['highest_category']['cat_count'] . ' txn)' : 'No expenses in this period' ?></div>
+      </div>
+    </div>
+    <div class="col-12 col-md-8">
+      <div class="card h-100"><div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div><div class="text-xs text-muted fw-600">CALENDAR TODAY</div><div class="fw-700" style="font-size:1.05rem"><?= money($ov['today_total']) ?></div></div>
+        <div><div class="text-xs text-muted fw-600">THIS MONTH</div><div class="fw-700" style="font-size:1.05rem"><?= money($ov['month_total']) ?></div></div>
+        <div><div class="text-xs text-muted fw-600">THIS YEAR</div><div class="fw-700" style="font-size:1.05rem"><?= money($ov['year_total']) ?></div></div>
+        <div><div class="text-xs text-muted fw-600">ALL-TIME PAID</div><div class="fw-700 text-success" style="font-size:1.05rem"><?= money($ov['paid_total']) ?></div></div>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- 2-Column Analytics Charts (Clean Empty States When Zero Data) -->
+  <div class="row g-3 mb-3">
+    <div class="col-12 col-lg-6">
+      <div class="card h-100">
+        <div class="card-hdr"><div class="card-title">Expense Trend (<?= $ov['trend_gran'] === 'monthly' ? 'Monthly' : 'Daily' ?>)</div><span class="chip chip-blue"><?= money($pTotal) ?></span></div>
+        <div class="card-body">
+          <?php if (!$hasTrend): ?>
+            <div class="exp-chart-empty"><i class="fa-regular fa-chart-bar"></i><p>No expense data available for this period.</p></div>
+          <?php else: ?>
+            <div class="exp-chart-box"><canvas id="expTrendCanvas" role="img" aria-label="Expense trend chart"></canvas></div>
+          <?php endif; ?>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+      <div class="card h-100">
+        <div class="card-hdr"><div class="card-title">Category-wise Expenditure</div></div>
+        <div class="card-body">
+          <?php if (!$hasCat): ?>
+            <div class="exp-chart-empty"><i class="fa-solid fa-chart-pie"></i><p>No expense data available for this period.</p></div>
+          <?php else: ?>
+            <div class="exp-chart-box"><canvas id="expCatCanvas" role="img" aria-label="Category-wise expenditure chart"></canvas></div>
+          <?php endif; ?>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+      <div class="card h-100">
+        <div class="card-hdr"><div class="card-title">Payment Status Breakdown</div></div>
+        <div class="card-body">
+          <?php if (!$hasStatus): ?>
+            <div class="exp-chart-empty"><i class="fa-regular fa-credit-card"></i><p>No expense data available for this period.</p></div>
+          <?php else: ?>
+            <div class="exp-chart-box"><canvas id="expStatusCanvas" role="img" aria-label="Payment status breakdown chart"></canvas></div>
+          <?php endif; ?>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+      <div class="card h-100">
+        <div class="card-hdr"><div class="card-title">Monthly Expense Comparison (Last 6 Months)</div></div>
+        <div class="card-body">
+          <?php if (!$hasMonthly): ?>
+            <div class="exp-chart-empty"><i class="fa-regular fa-calendar"></i><p>No expense data available for this period.</p></div>
+          <?php else: ?>
+            <div class="exp-chart-box"><canvas id="expMonthCanvas" role="img" aria-label="Monthly expense comparison chart"></canvas></div>
+          <?php endif; ?>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
   <script>
+  function validateExpOvDates() {
+    var fd = document.getElementById('expOvFd').value;
+    var td = document.getElementById('expOvTd').value;
+    var err = document.getElementById('expOvErr');
+    var txt = document.getElementById('expOvErrText');
+    if (!fd || !td) { txt.textContent = 'Select both From and To dates.'; err.style.display = ''; return false; }
+    if (fd > td) { txt.textContent = 'From Date cannot be later than To Date.'; err.style.display = ''; return false; }
+    return true;
+  }
   document.addEventListener('DOMContentLoaded', function () {
+    var custBtn = document.getElementById('expOvCustomBtn');
+    var custForm = document.getElementById('expOvCustomForm');
+    if (custBtn && custForm) {
+      custBtn.addEventListener('click', function () {
+        custForm.classList.toggle('open');
+        if (custForm.classList.contains('open')) document.getElementById('expOvFd').focus();
+      });
+    }
+
     if (!window.Chart) return;
-    new Chart(document.getElementById('expTrendCanvas'), {
-      type: 'line',
-      data: { labels: <?= json_encode(array_column($ov['trend'], 'expense_date')) ?>, datasets: [{ label: 'Expenses', data: <?= json_encode(array_map('floatval', array_column($ov['trend'], 'dt_total'))) ?>, borderColor: '#1688D4', backgroundColor: 'rgba(22,136,212,0.15)', fill: true, tension: 0.25 }] },
-      options: { responsive: true, maintainAspectRatio: false }
-    });
-    new Chart(document.getElementById('expCatCanvas'), {
-      type: 'doughnut',
-      data: { labels: <?= json_encode(array_column($ov['by_category'], 'name')) ?>, datasets: [{ data: <?= json_encode(array_map('floatval', array_column($ov['by_category'], 'cat_total'))) ?>, backgroundColor: ['#1688D4','#0B2545','#38BDF8','#16a34a','#f59e0b','#ef4444','#8b5cf6','#14b8a6'] }] },
-      options: { responsive: true, maintainAspectRatio: false }
-    });
-    new Chart(document.getElementById('expPmCanvas'), {
-      type: 'bar',
-      data: { labels: <?= json_encode(array_map(fn($x) => EXPENSE_PAYMENT_METHODS[$x['payment_method']] ?? $x['payment_method'], $ov['by_method'])) ?>, datasets: [{ label: 'Paid', data: <?= json_encode(array_map('floatval', array_column($ov['by_method'], 'pm_total'))) ?>, backgroundColor: '#16a34a', borderRadius: 6 }] },
-      options: { responsive: true, maintainAspectRatio: false }
-    });
-    new Chart(document.getElementById('expMonthCanvas'), {
-      type: 'bar',
-      data: { labels: <?= json_encode(array_column($ov['monthly'], 'ym')) ?>, datasets: [{ label: 'Monthly Total', data: <?= json_encode(array_map('floatval', array_column($ov['monthly'], 'm_total'))) ?>, backgroundColor: '#0B2545', borderRadius: 6 }] },
-      options: { responsive: true, maintainAspectRatio: false }
-    });
+    function getThemePalette() {
+      var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      return {
+        tick: dark ? '#B6C5D8' : '#64748B',
+        grid: dark ? 'rgba(148, 190, 230, 0.14)' : 'rgba(229, 231, 235, 0.85)',
+        accent: dark ? '#38BDF8' : '#1688D4',
+        navy: dark ? '#38BDF8' : '#0B2545'
+      };
+    }
+    var pal = getThemePalette();
+    var currencyTick = function (v) { return '₹' + Number(v).toLocaleString('en-IN'); };
+    var charts = [];
+
+    var trendEl = document.getElementById('expTrendCanvas');
+    if (trendEl) {
+      charts.push(new Chart(trendEl, {
+        type: 'line',
+        data: { labels: <?= json_encode(array_column($ov['trend'], 'grp')) ?>, datasets: [{ label: 'Expenses', data: <?= json_encode(array_map('floatval', array_column($ov['trend'], 'dt_total'))) ?>, borderColor: pal.accent, backgroundColor: 'rgba(22,136,212,0.16)', fill: true, tension: 0.25 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: pal.tick }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: pal.tick, callback: currencyTick }, grid: { color: pal.grid } } } }
+      }));
+    }
+
+    var catEl = document.getElementById('expCatCanvas');
+    if (catEl) {
+      charts.push(new Chart(catEl, {
+        type: 'doughnut',
+        data: { labels: <?= json_encode(array_column($ov['by_category'], 'name')) ?>, datasets: [{ data: <?= json_encode(array_map('floatval', array_column($ov['by_category'], 'cat_total'))) ?>, backgroundColor: ['#1688D4','#0B2545','#38BDF8','#16a34a','#f59e0b','#ef4444','#8b5cf6','#14b8a6'] }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: pal.tick, boxWidth: 12 } } } }
+      }));
+    }
+
+    var stEl = document.getElementById('expStatusCanvas');
+    if (stEl) {
+      charts.push(new Chart(stEl, {
+        type: 'bar',
+        data: { labels: <?= json_encode(array_keys($statusSeries)) ?>, datasets: [{ label: 'Amount', data: <?= json_encode(array_values($statusSeries)) ?>, backgroundColor: ['#16a34a','#f59e0b','#38BDF8','#ef4444'], borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: pal.tick }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: pal.tick, callback: currencyTick }, grid: { color: pal.grid } } } }
+      }));
+    }
+
+    var mEl = document.getElementById('expMonthCanvas');
+    if (mEl) {
+      charts.push(new Chart(mEl, {
+        type: 'bar',
+        data: { labels: <?= json_encode(array_column($ov['monthly'], 'ym')) ?>, datasets: [{ label: 'Monthly Total', data: <?= json_encode(array_map('floatval', array_column($ov['monthly'], 'm_total'))) ?>, backgroundColor: pal.navy, borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: pal.tick }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: pal.tick, callback: currencyTick }, grid: { color: pal.grid } } } }
+      }));
+    }
+
+    new MutationObserver(function () {
+      var np = getThemePalette();
+      charts.forEach(function (ch) {
+        if (ch.options.scales && ch.options.scales.x) {
+          ch.options.scales.x.ticks.color = np.tick;
+          ch.options.scales.y.ticks.color = np.tick;
+          ch.options.scales.y.grid.color = np.grid;
+        }
+        if (ch.options.plugins && ch.options.plugins.legend && ch.options.plugins.legend.labels) {
+          ch.options.plugins.legend.labels.color = np.tick;
+        }
+        ch.update('none');
+      });
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   });
   </script>
 

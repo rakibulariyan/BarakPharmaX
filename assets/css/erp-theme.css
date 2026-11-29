@@ -94,8 +94,23 @@
 html, body {
   background-color: var(--erp-bg);
   color: var(--erp-text);
-  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* ── Global Layout Sticky Header & Footer Flex Architecture ── */
+.app-layout {
+  display: flex;
+  min-height: 100vh;
+}
+.main-content {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.page-wrap {
+  flex: 1 0 auto;
 }
 
 /* Override Bootstrap 5 .col-2 { width: 16.67% } inside custom .dash-grid */
@@ -285,10 +300,18 @@ html, body {
 
 /* ── Topbar & Breadcrumbs ── */
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 200;
   background: var(--erp-surface);
   border-bottom: 1px solid var(--erp-border);
   color: var(--erp-text);
   gap: 8px;
+  box-shadow: 0 2px 6px rgba(6, 20, 38, 0.05);
+}
+[data-theme="dark"] .topbar {
+  border-bottom: 1px solid var(--erp-border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 .erp-breadcrumbs {
   display: flex;
@@ -2265,6 +2288,34 @@ thead .med-col-sticky {
   pointer-events: none;
   transition: opacity 0.15s ease;
 }
+
+/* ── Expense Dashboard Empty Chart State & Compact Cards ── */
+.exp-chart-empty {
+  height: 185px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--erp-text-sec);
+  border: 1px dashed var(--erp-border);
+  border-radius: 10px;
+  padding: 16px;
+}
+.exp-chart-empty i {
+  font-size: 1.5rem;
+  opacity: 0.55;
+}
+.exp-chart-empty p {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.exp-chart-box {
+  position: relative;
+  height: 210px;
+}
 @media (max-width: 992px) {
   .dash-mini-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2279,5 +2330,85 @@ thead .med-col-sticky {
     overflow-x: auto;
     flex-wrap: nowrap;
     padding-bottom: 4px;
+  }
+}
+
+/* ── Global Shared Sticky Footer ── */
+.erp-global-footer {
+  margin-top: auto;
+  flex-shrink: 0;
+  width: 100%;
+  background: var(--erp-surface);
+  border-top: 1px solid var(--erp-border);
+  color: var(--erp-text-sec);
+  font-size: 0.78rem;
+  padding: 12px 22px;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.erp-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.erp-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.erp-footer-sep {
+  color: var(--erp-border);
+  font-size: 0.75rem;
+}
+
+.erp-footer-ver {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--erp-surface-elev);
+  border: 1px solid var(--erp-border);
+  color: var(--erp-text-sec);
+}
+
+.erp-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.76rem;
+  color: var(--erp-text-sec);
+}
+
+.erp-footer-right strong {
+  color: var(--erp-text);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .erp-global-footer {
+  background: var(--erp-surface);
+  border-color: var(--erp-border);
+  color: var(--erp-text-sec);
+}
+
+@media (max-width: 768px) {
+  .erp-global-footer {
+    padding: 10px 14px;
+  }
+  .erp-footer-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+
+@media print {
+  .erp-global-footer {
+    display: none !important;
   }
 }

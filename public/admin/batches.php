@@ -3,7 +3,7 @@ if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 /**
  * BarakMediQ - Batches/Stock | Developed by Rakibul Ariyan | psRakibul Ariyan@zohomail.in
  */
-require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
+require_once ROOT.'/config/app.php'; require_once ROOT.'/helpers/batch_export.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
 $medMap=[]; foreach($db->table('medicines') as $m) $medMap[$m['id']]=$m;
 $supMap=[]; foreach($db->table('suppliers') as $s) $supMap[$s['id']]=$s;
 $today=date('Y-m-d'); $errors=[];
@@ -50,14 +50,31 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     }
 }
 
-$batches=$db->table('batches'); usort($batches,fn($a,$b)=>($b['id']??0)<=>($a['id']??0));
-$q=get('q'); $fst=get('status'); $fmid=getInt('filter_med');
-if($fmid) $batches=array_values(array_filter($batches,fn($b)=>($b['medicine_id']??0)===$fmid));
-if($q){$ql=strtolower($q);$batches=array_values(array_filter($batches,function($b)use($ql,$medMap){return(strpos(strtolower($medMap[$b['medicine_id']??0]['name']??''),$ql)!==false)||(strpos(strtolower($b['batch_no']??''),$ql)!==false);}));}
-if($fst==='low')      $batches=array_values(array_filter($batches,fn($b)=>($b['quantity']??0)>0&&($b['quantity']??0)<LOW_QTY));
-if($fst==='out')      $batches=array_values(array_filter($batches,fn($b)=>($b['quantity']??0)===0));
-if($fst==='expiring') $batches=array_values(array_filter($batches,fn($b)=>($b['expiry_date']??'')>=$today&&($b['expiry_date']??'')<=date('Y-m-d',strtotime('+'.EXPIRY_DAYS.'days'))&&($b['quantity']??0)>0));
-if($fst==='expired')  $batches=array_values(array_filter($batches,fn($b)=>($b['expiry_date']??'')<$today&&($b['quantity']??0)>0));
+$q    = trim(get('q', ''));
+$fst  = trim(get('status', ''));
+$fmid = getInt('filter_med');
+$fsup = getInt('supplier_id');
+
+$batchResult = batchFetchFiltered($db, $q, $fst, $fmid, $fsup);
+$batches     = $batchResult['rows'];
+$batchSum    = $batchResult['summary'];
+
+// Build human-readable filter description for PDF/XLSX header
+$fParts = [];
+if ($q !== '')   $fParts[] = 'Search: "' . $q . '"';
+if ($fst !== '') $fParts[] = 'Status: ' . ucfirst(str_replace('_', ' ', $fst));
+if ($fmid > 0)   $fParts[] = 'Medicine: ' . ($medMap[$fmid]['name'] ?? ('#' . $fmid));
+if ($fsup > 0)   $fParts[] = 'Supplier: ' . ($supMap[$fsup]['name'] ?? ('#' . $fsup));
+$filterDesc = !empty($fParts) ? implode(' | ', $fParts) : 'All Batches (No Filters)';
+
+// Export handlers (all matching records across all pagination pages)
+if (get('action') === 'export_pdf') {
+    batchExportPdf($batches, $batchSum, $filterDesc);
+}
+if (get('action') === 'export_xlsx') {
+    batchExportXlsx($batches, $batchSum, $filterDesc);
+}
+
 $pag=paginate($batches,max(1,getInt('page',1)),PER_PAGE);
 $edit=null; if(get('action')==='edit'&&getInt('id')) $edit=$db->findOne('batches',fn($b)=>$b['id']===getInt('id'));
 $medicines=$db->table('medicines'); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
@@ -65,8 +82,24 @@ $suppliers=$db->table('suppliers');
 adminHeader('Batches & Stock','batches');
 ?>
 <div class="page-hdr">
-  <div><div class="page-title"> Batches & Stock</div><div class="page-sub"><?=$db->count('batches')?> total batches</div></div>
-  <button type="button" class="btn btn-primary" onclick="openModal('bModal')">+ Add Batch</button>
+  <div><div class="page-title"> Batches &amp; Stock</div><div class="page-sub"><?=$db->count('batches')?> total batches</div></div>
+  <div class="page-actions flex gap-2 flex-wrap">
+    <div style="position:relative;display:inline-block" id="batchExportWrap">
+      <button type="button" class="btn btn-ghost" id="batchExportBtn" aria-haspopup="true" aria-expanded="false" onclick="toggleBatchExport()">
+        <i class="fa-solid fa-download me-1"></i> Export <i class="fa-solid fa-chevron-down ms-1" style="font-size:.68rem"></i>
+      </button>
+      <div id="batchExportMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);background:var(--erp-surface, #fff);border:1px solid var(--erp-border, #e2e8f0);border-radius:10px;box-shadow:0 8px 24px rgba(6,20,38,.18);z-index:999;min-width:190px;overflow:hidden">
+        <?php $bExpQs = '&q=' . urlencode($q) . '&status=' . urlencode($fst) . ($fmid ? '&filter_med=' . $fmid : '') . ($fsup ? '&supplier_id=' . $fsup : ''); ?>
+        <a href="index.php?p=batches&amp;action=export_pdf<?= e($bExpQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--erp-text, #1a1e2e);text-decoration:none;border-bottom:1px solid var(--erp-border, #e2e8f0)">
+          <i class="fa-regular fa-file-pdf text-danger"></i> Export as PDF
+        </a>
+        <a href="index.php?p=batches&amp;action=export_xlsx<?= e($bExpQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--erp-text, #1a1e2e);text-decoration:none">
+          <i class="fa-regular fa-file-excel text-success"></i> Export as Excel (.xlsx)
+        </a>
+      </div>
+    </div>
+    <button type="button" class="btn btn-primary" onclick="openModal('bModal')">+ Add Batch</button>
+  </div>
 </div>
 <div class="card mb-2"><div class="card-body" style="padding:10px 16px">
   <form method="GET" class="flex gap-2 flex-wrap items-center">
@@ -74,10 +107,15 @@ adminHeader('Batches & Stock','batches');
     <div class="search-bar"><input type="text" name="q" value="<?=e($q)?>" placeholder="Search medicine or batch…"></div>
     <select class="form-control" name="status" style="width:auto;border-radius:6px">
       <option value="">All Status</option>
+      <option value="in_stock" <?=$fst==='in_stock'?'selected':''?>>In Stock</option>
       <option value="low"      <?=$fst==='low'?'selected':''?>>Low Stock</option>
       <option value="out"      <?=$fst==='out'?'selected':''?>>Out of Stock</option>
       <option value="expiring" <?=$fst==='expiring'?'selected':''?>>Expiring 90d</option>
       <option value="expired"  <?=$fst==='expired'?'selected':''?>>Expired</option>
+    </select>
+    <select class="form-control" name="supplier_id" style="width:auto;border-radius:6px">
+      <option value="0">All Suppliers</option>
+      <?php foreach($suppliers as $s):?><option value="<?=(int)$s['id']?>" <?=$fsup===(int)$s['id']?'selected':''?>><?=e($s['name'])?></option><?php endforeach;?>
     </select>
     <button type="submit" class="btn btn-primary btn-sm">Filter</button>
     <a href="index.php?p=batches" class="btn btn-ghost btn-sm">Reset</a>
@@ -112,7 +150,7 @@ adminHeader('Batches & Stock','batches');
       <?php endforeach;?>
       </tbody>
     </table></div>
-    <?=pagerHtml($pag,'index.php?p=batches&q='.urlencode($q).'&status='.e($fst).($fmid?'&filter_med='.$fmid:''))?>
+    <?=pagerHtml($pag,'index.php?p=batches&q='.urlencode($q).'&status='.e($fst).($fmid?'&filter_med='.$fmid:'').($fsup?'&supplier_id='.$fsup:''))?>
     <?php endif;?>
   </div>
 </div>
@@ -199,6 +237,20 @@ document.addEventListener('DOMContentLoaded',function(){
   var medSel=document.querySelector('select[name="medicine_id"]');
   if(medSel) medSel.addEventListener('change',calcGst);
   calcGst();
+});
+function toggleBatchExport(){
+  var m=document.getElementById('batchExportMenu');
+  var b=document.getElementById('batchExportBtn');
+  if(!m)return;
+  var show=m.style.display==='none';
+  m.style.display=show?'block':'none';
+  if(b)b.setAttribute('aria-expanded',show?'true':'false');
+}
+document.addEventListener('click',function(e){
+  var w=document.getElementById('batchExportWrap');
+  var m=document.getElementById('batchExportMenu');
+  var b=document.getElementById('batchExportBtn');
+  if(w&&m&&!w.contains(e.target)){m.style.display='none';if(b)b.setAttribute('aria-expanded','false');}
 });
 </script>
 <?php adminFooter();?>
