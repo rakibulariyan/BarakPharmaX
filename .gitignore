@@ -1,7 +1,14 @@
 # Local backups & snapshots
 backups/
+data/backups/
+data/backup_*.json
 
-# Logs & temp files
+# Security keys & credentials
+data/.app_secret.key
+*.key
+
+# Runtime flags & temp files
+data/.alert_sent_*
 *.log
 *.tmp
 *.bak
