@@ -199,13 +199,13 @@ html, body {
 
 @media (min-width: 1025px) {
   body.sb-collapsed .sidebar {
-    width: 76px;
-    min-width: 76px;
+    width: var(--sb-w-col, 72px);
+    min-width: var(--sb-w-col, 72px);
     overflow-x: hidden;
     overflow-y: auto;
   }
   body.sb-collapsed .main-content {
-    margin-left: 76px;
+    margin-left: var(--sb-w-col, 72px);
   }
   body.sb-collapsed .sb-head {
     justify-content: center;
@@ -253,6 +253,34 @@ html, body {
     width: 16px;
     height: 16px;
   }
+
+  /* Tooltip on hover for collapsed nav items */
+  body.sb-collapsed .sb-nav a {
+    position: relative;
+  }
+  body.sb-collapsed .sb-nav a::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    left: calc(100% + 10px);
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(6, 20, 38, 0.92);
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 500;
+    white-space: nowrap;
+    padding: 5px 10px;
+    border-radius: 6px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    z-index: 500;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+  }
+  body.sb-collapsed .sb-nav a:hover::after,
+  body.sb-collapsed .sb-nav a:focus::after {
+    opacity: 1;
+  }
 }
 
 /* ── Topbar & Breadcrumbs ── */
@@ -268,9 +296,7 @@ html, body {
   gap: 6px;
   font-size: 0.75rem;
   color: var(--erp-text-sec);
-  padding: 8px 18px 0;
-  max-width: 1440px;
-  margin: 0 auto;
+  padding: 8px 22px 0;
   width: 100%;
 }
 .erp-breadcrumbs a {
@@ -518,7 +544,7 @@ html, body {
 /* ── Responsive POS Grid ── */
 .pos-grid {
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: 7fr 5fr;
   gap: 16px;
   align-items: start;
 }

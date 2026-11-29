@@ -30,7 +30,8 @@
   --g8: #2d3243;
   --g9: #1a1e2e;
   --sb-bg: #060f1e;
-  --sb-w: 244px;
+  --sb-w: 228px;
+  --sb-w-col: 72px;
   --r: 8px;
   --rl: 12px;
   --rxl: 16px;
@@ -252,7 +253,8 @@ textarea {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-width: 0
+  min-width: 0;
+  transition: margin-left 0.2s ease
 }
 
 /* ── Topbar ── */
@@ -399,11 +401,10 @@ textarea {
 
 /* ── Page ── */
 .page-wrap {
-  padding: 18px;
+  padding: 20px 22px;
   flex: 1;
-  max-width: 1440px;
   width: 100%;
-  margin: 0 auto
+  min-width: 0
 }
 
 .page-hdr {

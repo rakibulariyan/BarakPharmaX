@@ -65,7 +65,7 @@ function _navItem(string $page, string $label, string $icon, string $active, int
     $cls = $active === $page ? ' active' : '';
     $b   = $badge > 0 ? '<span class="sb-badge">' . $badge . '</span>' : '';
     $lblAttr = htmlspecialchars(strip_tags($label), ENT_QUOTES);
-    return "<li><a href=\"{$url}\" class=\"{$cls}\" title=\"{$lblAttr}\" aria-label=\"{$lblAttr}\">{$niHtml}<span class=\"sb-lbl\">{$label}</span>{$b}</a></li>\n";
+    return "<li><a href=\"{$url}\" class=\"{$cls}\" title=\"{$lblAttr}\" aria-label=\"{$lblAttr}\" data-tooltip=\"{$lblAttr}\">{$niHtml}<span class=\"sb-lbl\">{$label}</span>{$b}</a></li>\n";
 }
 
 function adminHeader(string $title, string $activePage = ''): void {
