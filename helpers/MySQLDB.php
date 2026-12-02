@@ -376,7 +376,11 @@ class MySQLDB {
     private function migrate(): void {
         $marker = defined('DATA_DIR') ? DATA_DIR . '/.schema_v5' : null;
         if ($marker && file_exists($marker)) {
-            return;
+            try {
+                if ($this->pdo->query("SHOW TABLES LIKE 'settings'")->fetch()) {
+                    return;
+                }
+            } catch (Exception $e) {}
         }
         foreach (self::tableSchema() as $tbl => $cols) {
             $defs = implode(', ', array_map(fn($c, $d) => "`{$c}` {$d}", array_keys($cols), $cols));

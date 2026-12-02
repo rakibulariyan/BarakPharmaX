@@ -35,31 +35,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (strlen($adminPass) < 6) $errors[] = 'Admin password must be at least 6 characters.';
 
     if (empty($errors)) {
-        $now = date('Y-m-d H:i:s');
-        $db->insert('settings', [
-            'store_name'  => $storeName,
-            'store_email' => $storeEmail,
-            'currency'    => '&#8377;',
-            'low_qty'     => 10,
-            'expiry_days' => 90,
-            'setup_done'  => 1,
-            'storage'     => ($db instanceof MySQLDB) ? 'mysql' : 'json',
-            'created_at'  => $now,
-        ]);
-        if ($db->count('users') === 0) {
-            $db->insert('users', [
-                'name'       => $adminName,
-                'username'   => $adminUser,
-                'email'      => $adminEmail,
-                'password'   => password_hash($adminPass, PASSWORD_BCRYPT),
-                'role'       => 'admin',
-                'active'     => 1,
-                'created_at' => $now,
+        try {
+            $now = date('Y-m-d H:i:s');
+            $db->insert('settings', [
+                'store_name'  => $storeName,
+                'store_email' => $storeEmail,
+                'currency'    => '&#8377;',
+                'low_qty'     => 10,
+                'expiry_days' => 90,
+                'setup_done'  => 1,
+                'storage'     => ($db instanceof MySQLDB) ? 'mysql' : 'json',
+                'created_at'  => $now,
             ]);
+            if ($db->count('users') === 0) {
+                $db->insert('users', [
+                    'name'       => $adminName,
+                    'username'   => $adminUser,
+                    'email'      => $adminEmail,
+                    'password'   => password_hash($adminPass, PASSWORD_BCRYPT),
+                    'role'       => 'admin',
+                    'active'     => 1,
+                    'created_at' => $now,
+                ]);
+            }
+            setFlash('success', 'Setup complete! Please sign in.');
+            header('Location: index.php?p=login');
+            exit;
+        } catch (Throwable $e) {
+            error_log('BarakMediQ setup wizard error: ' . $e->getMessage());
+            $errors[] = 'Setup failed: ' . $e->getMessage();
         }
-        setFlash('success', 'Setup complete! Please sign in.');
-        header('Location: index.php?p=login');
-        exit;
     }
 }
 ?>
