@@ -377,7 +377,11 @@ class MySQLDB {
         $marker = defined('DATA_DIR') ? DATA_DIR . '/.schema_v5' : null;
         if ($marker && file_exists($marker)) {
             try {
-                if ($this->pdo->query("SHOW TABLES LIKE 'settings'")->fetch()) {
+                if (
+                    $this->pdo->query("SHOW TABLES LIKE 'settings'")->fetch() &&
+                    $this->pdo->query("SHOW TABLES LIKE 'expenses'")->fetch() &&
+                    $this->pdo->query("SHOW TABLES LIKE 'app_settings'")->fetch()
+                ) {
                     return;
                 }
             } catch (Exception $e) {}
@@ -413,6 +417,25 @@ class MySQLDB {
                     $uniq = str_starts_with($idxName, 'uniq_') ? 'UNIQUE ' : '';
                     try { $this->pdo->exec("CREATE {$uniq}INDEX `{$idxName}` ON `{$tbl}` {$cols}"); }
                     catch (Exception $e) {} // Already exists or unsupported — ignore
+                }
+            }
+        }
+
+        // ── Run SQL migrations (expenses, variants, modular settings) ─────
+        $migDir = defined('DATA_DIR') ? DATA_DIR . '/migrations' : null;
+        if ($migDir && is_dir($migDir)) {
+            $migFiles = glob($migDir . '/*.sql') ?: [];
+            sort($migFiles);
+            foreach ($migFiles as $mf) {
+                if (stripos(basename($mf), 'rollback') !== false) continue;
+                $sql = @file_get_contents($mf);
+                if (!$sql) continue;
+                $sql = preg_replace('/^\s*--.*$/m', '', $sql);
+                foreach (explode(';', $sql) as $stmt) {
+                    $stmt = trim($stmt);
+                    if ($stmt === '') continue;
+                    try { $this->pdo->exec($stmt); }
+                    catch (Exception $e) {} // Idempotent: ignore already-exists / duplicate column/index
                 }
             }
         }

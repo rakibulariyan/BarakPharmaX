@@ -414,34 +414,41 @@ function getDashboardPeriodData($db, array $range, int $page = 1, int $perPage =
         $recentSales = $recentStmt->fetchAll(PDO::FETCH_ASSOC);
 
         // 8. Operating Expenses in selected date range (separate from Purchase Orders / COGS)
-        $expRealized = "payment_status IN ('approved','paid','partially_paid','overdue')";
-        $expStmt = $pdo->prepare("
-            SELECT
-                COALESCE(SUM(total_amount), 0) AS op_total,
-                COALESCE(SUM(paid_amount), 0) AS op_paid,
-                COALESCE(SUM(balance_amount), 0) AS op_unpaid,
-                COUNT(*) AS op_count
-            FROM expenses
-            WHERE {$expRealized} AND expense_date BETWEEN ? AND ?
-        ");
-        $expStmt->execute([$start, $end]);
-        $curOpExp = $expStmt->fetch(PDO::FETCH_ASSOC) ?: ['op_total'=>0,'op_paid'=>0,'op_unpaid'=>0,'op_count'=>0];
+        $curOpExp = ['op_total'=>0,'op_paid'=>0,'op_unpaid'=>0,'op_count'=>0];
+        $prevOpExpTotal = 0.0;
+        $topExpCats = [];
+        try {
+            $expRealized = "payment_status IN ('approved','paid','partially_paid','overdue')";
+            $expStmt = $pdo->prepare("
+                SELECT
+                    COALESCE(SUM(total_amount), 0) AS op_total,
+                    COALESCE(SUM(paid_amount), 0) AS op_paid,
+                    COALESCE(SUM(balance_amount), 0) AS op_unpaid,
+                    COUNT(*) AS op_count
+                FROM expenses
+                WHERE {$expRealized} AND expense_date BETWEEN ? AND ?
+            ");
+            $expStmt->execute([$start, $end]);
+            $curOpExp = $expStmt->fetch(PDO::FETCH_ASSOC) ?: $curOpExp;
 
-        $expPrevStmt = $pdo->prepare("SELECT COALESCE(SUM(total_amount), 0) FROM expenses WHERE {$expRealized} AND expense_date BETWEEN ? AND ?");
-        $expPrevStmt->execute([$prevStart, $prevEnd]);
-        $prevOpExpTotal = (float)$expPrevStmt->fetchColumn();
+            $expPrevStmt = $pdo->prepare("SELECT COALESCE(SUM(total_amount), 0) FROM expenses WHERE {$expRealized} AND expense_date BETWEEN ? AND ?");
+            $expPrevStmt->execute([$prevStart, $prevEnd]);
+            $prevOpExpTotal = (float)$expPrevStmt->fetchColumn();
 
-        $expCatStmt = $pdo->prepare("
-            SELECT c.name AS cat_name, COALESCE(SUM(e.total_amount), 0) AS cat_total
-            FROM expenses e
-            JOIN expense_categories c ON c.id = e.category_id
-            WHERE e.{$expRealized} AND e.expense_date BETWEEN ? AND ?
-            GROUP BY c.id, c.name
-            ORDER BY cat_total DESC
-            LIMIT 5
-        ");
-        $expCatStmt->execute([$start, $end]);
-        $topExpCats = $expCatStmt->fetchAll(PDO::FETCH_ASSOC);
+            $expCatStmt = $pdo->prepare("
+                SELECT c.name AS cat_name, COALESCE(SUM(e.total_amount), 0) AS cat_total
+                FROM expenses e
+                JOIN expense_categories c ON c.id = e.category_id
+                WHERE e.{$expRealized} AND e.expense_date BETWEEN ? AND ?
+                GROUP BY c.id, c.name
+                ORDER BY cat_total DESC
+                LIMIT 5
+            ");
+            $expCatStmt->execute([$start, $end]);
+            $topExpCats = $expCatStmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            error_log('BarakMediQ dashboard expenses query error: ' . $e->getMessage());
+        }
 
     } else {
         // JsonDB fallback (only when storage driver is 'json')
