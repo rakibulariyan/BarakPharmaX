@@ -54,6 +54,7 @@ $flash = getFlash();
 <script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);}catch(e){}})();</script>
 <link rel="stylesheet" href="<?=assetUrl('assets/css/app.css')?>">
 <link rel="stylesheet" href="<?=assetUrl('assets/css/erp-theme.css')?>">
+<?= pwaHeadMeta($cfg['store_name'] ?? APP_NAME) ?>
 </head>
 <body>
 <div class="auth-page">
@@ -99,6 +100,9 @@ $flash = getFlash();
   <div class="flex gap-2 justify-center flex-wrap">
     <a href="index.php?p=login" class="btn btn-ghost btn-sm">Admin</a>
     <a href="index.php?p=sup_login" class="btn btn-ghost btn-sm">Supplier</a>
+  </div>
+  <div style="margin-top:12px;text-align:center">
+    <button type="button" id="pwaInstallBtn" class="btn btn-ghost btn-block btn-sm" style="display:none;justify-content:center" data-display="inline-flex">Install App</button>
   </div>
   <div class="auth-footer">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>
 </div>

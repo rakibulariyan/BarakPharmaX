@@ -72,6 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="<?= assetUrl('assets/css/app.css') ?>">
 <link rel="stylesheet" href="<?= assetUrl('assets/css/erp-theme.css') ?>">
+<?= pwaHeadMeta() ?>
 </head>
 <body class="auth-split-body">
 <div class="auth-split">

@@ -1,6 +1,10 @@
 Options -Indexes
 DirectoryIndex index.php
 
+<IfModule mod_mime.c>
+    AddType application/manifest+json .webmanifest
+</IfModule>
+
 # Block direct access to sensitive files and dotfiles
 <FilesMatch "(^\.|\.(json|sql|log|tmp|bak|sh)$)">
     <IfModule mod_authz_core.c>

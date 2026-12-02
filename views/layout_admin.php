@@ -126,7 +126,7 @@ function adminHeader(string $title, string $activePage = ''): void {
     echo '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous">' . "\n";
     echo '<link rel="stylesheet" href="' . assetUrl('assets/css/app.css') . '">' . "\n";
     echo '<link rel="stylesheet" href="' . assetUrl('assets/css/erp-theme.css') . '">' . "\n";
-    echo '<link rel="icon" href="data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 100 100\'><rect width=\'100\' height=\'100\' rx=\'20\' fill=\'%230a2342\'/><text y=\'.88em\' x=\'.1em\' font-size=\'75\' fill=\'white\'>Rx</text></svg>">' . "\n";
+    echo pwaHeadMeta($storeName) . "\n";
     echo '</head><body>' . "\n";
     echo '<a href="#mainContent" class="skip-link">Skip to main content</a>' . "\n";
     echo '<div id="erpLiveRegion" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>' . "\n";
@@ -185,6 +185,7 @@ function adminHeader(string $title, string $activePage = ''): void {
     echo '<button type="button" class="erp-search-trigger no-print" onclick="openModal(\'erpSearchModal\')" aria-label="Global search (Ctrl+Shift+K or /)"><i class="fa-solid fa-magnifying-glass"></i><span>Search...</span><kbd>/</kbd></button>';
     echo '<span class="erp-store-pill no-print" title="Active Pharmacy Store"><i class="fa-solid fa-clinic-medical"></i> ' . $storeE . '</span>';
     echo '<select id="erpThemeSelect" class="erp-theme-select no-print" aria-label="Select color theme" onchange="setErpTheme(this.value)"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Auto</option></select>';
+    echo '<button type="button" id="pwaInstallBtn" class="erp-icon-btn no-print" style="display:none" aria-label="Install App" title="Install App"><i class="fa-solid fa-download"></i></button>';
     echo '<button type="button" class="erp-icon-btn no-print" onclick="openModal(\'erpHelpModal\')" aria-label="Keyboard shortcuts (Ctrl+/)" title="Keyboard Shortcuts (Ctrl+/)"><i class="fa-regular fa-keyboard"></i></button>';
     echo $alert;
     echo $notifBadge;
@@ -210,7 +211,7 @@ function adminFooter(): void {
     echo '<div class="erp-footer-left">';
     echo '<span>&copy; ' . $year . ' <strong>' . $storeE . '</strong></span>';
     echo '<span class="erp-footer-sep">&bull;</span>';
-    echo '<span class="erp-footer-ver">BarakMediQ ERP v' . $verE . '</span>';
+    echo '<span class="erp-footer-ver">BarakMediQ v' . $verE . '</span>';
     echo '</div>';
     echo '<div class="erp-footer-right">';
     echo '<span class="erp-footer-credit">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></span>';

@@ -533,3 +533,78 @@ document.addEventListener('DOMContentLoaded', function () {
   window.initSearchableSelects = initAll;
   window.buildSearchSelect = buildSearchSelect;
 })();
+
+/* ── PWA Service Worker & Install Prompt (Desktop + Mobile) ── */
+(function () {
+  var cfg = window.__BMQ_PWA__ || {};
+  var swUrl = cfg.swUrl || './sw.js';
+  var scope = cfg.scope || './';
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register(swUrl, { scope: scope }).catch(function () {});
+    });
+  }
+
+  var deferredPrompt = null;
+  var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+    || window.navigator.standalone === true;
+  var isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '') && !window.MSStream;
+
+  function getInstallButtons() {
+    return document.querySelectorAll('#pwaInstallBtn, [data-pwa-install]');
+  }
+
+  function setInstallVisible(show) {
+    getInstallButtons().forEach(function (btn) {
+      btn.style.display = show ? (btn.dataset.display || 'inline-flex') : 'none';
+    });
+  }
+
+  function showIosHint() {
+    var existing = document.getElementById('bmqIosInstallHint');
+    if (existing) existing.remove();
+    var box = document.createElement('div');
+    box.id = 'bmqIosInstallHint';
+    box.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9999;background:#0a2342;color:#fff;padding:12px 16px;border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.25);max-width:92vw;width:360px;font-size:.85rem;line-height:1.45;display:flex;align-items:flex-start;gap:10px';
+    box.innerHTML = '<div style="flex:1"><strong>Install App</strong><br>Tap the <strong>Share</strong> button in Safari, then tap <strong>Add to Home Screen</strong>.</div>'
+      + '<button type="button" aria-label="Close" style="background:none;border:0;color:#cbd5e1;font-size:1.1rem;cursor:pointer;padding:0 4px;line-height:1">&times;</button>';
+    box.querySelector('button').onclick = function () { box.remove(); };
+    document.body.appendChild(box);
+    setTimeout(function () { if (box.parentNode) box.remove(); }, 9000);
+  }
+
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferredPrompt = e;
+    if (!isStandalone) setInstallVisible(true);
+  });
+
+  window.addEventListener('appinstalled', function () {
+    deferredPrompt = null;
+    setInstallVisible(false);
+  });
+
+  document.addEventListener('DOMContentLoaded', function () {
+    if (isStandalone) {
+      setInstallVisible(false);
+      return;
+    }
+    if (deferredPrompt || isIos) {
+      setInstallVisible(true);
+    }
+    getInstallButtons().forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          deferredPrompt.userChoice.then(function (res) {
+            if (res && res.outcome === 'accepted') setInstallVisible(false);
+            deferredPrompt = null;
+          }).catch(function () {});
+        } else if (isIos) {
+          showIosHint();
+        }
+      });
+    });
+  });
+})();

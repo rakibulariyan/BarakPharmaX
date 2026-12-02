@@ -433,6 +433,32 @@ function siteUrl(string $p = '', array $q = []): string {
     return $scheme . '://' . $host . $path;
 }
 
+/**
+ * Render PWA manifest, icons, mobile/desktop install meta tags, and SW config.
+ */
+function pwaHeadMeta(?string $appTitle = null): string {
+    $cfg   = function_exists('getSettings') ? getSettings() : [];
+    $title = trim((string)($appTitle ?? ($cfg['store_name'] ?? APP_NAME)));
+    if ($title === '') $title = APP_NAME;
+    $titleE = e($title);
+    $swUrl  = baseUrl() . '/sw.js';
+    $scope  = (baseUrl() ?: '') . '/';
+    return implode("\n", [
+        '<meta name="theme-color" content="#0a2342">',
+        '<meta name="mobile-web-app-capable" content="yes">',
+        '<meta name="apple-mobile-web-app-capable" content="yes">',
+        '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
+        '<meta name="apple-mobile-web-app-title" content="' . $titleE . '">',
+        '<meta name="application-name" content="' . $titleE . '">',
+        '<meta name="msapplication-TileColor" content="#0a2342">',
+        '<link rel="manifest" href="' . e(assetUrl('manifest.webmanifest')) . '">',
+        '<link rel="icon" type="image/png" sizes="192x192" href="' . e(assetUrl('assets/icons/icon-192.png')) . '">',
+        '<link rel="icon" type="image/svg+xml" href="' . e(assetUrl('assets/icons/icon.svg')) . '">',
+        '<link rel="apple-touch-icon" sizes="180x180" href="' . e(assetUrl('assets/icons/apple-touch-icon.png')) . '">',
+        '<script>window.__BMQ_PWA__={swUrl:' . json_encode($swUrl) . ',scope:' . json_encode($scope) . '};</script>',
+    ]);
+}
+
 /* ── Alert Emails (call from dashboard on admin login) ── */
 function sendStockAlertEmails(): void {
     global $db;

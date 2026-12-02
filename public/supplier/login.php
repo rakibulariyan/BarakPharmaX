@@ -29,7 +29,9 @@ $flash=getFlash();
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);}catch(e){}})();</script>
 <link rel="stylesheet" href="<?= assetUrl('assets/css/app.css') ?>">
-<link rel="stylesheet" href="<?= assetUrl('assets/css/erp-theme.css') ?>"></head><body>
+<link rel="stylesheet" href="<?= assetUrl('assets/css/erp-theme.css') ?>">
+<?= pwaHeadMeta($cfg['store_name'] ?? APP_NAME) ?>
+</head><body>
 <div class="auth-page">
 <div class="auth-card">
   <div class="auth-logo"><div class="auth-logo-icon" style="background:#166534"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h1"/><path d="M14 9h1"/><path d="M9 14h1"/><path d="M14 14h1"/></svg></div><div class="auth-logo-text"><h1><?=e($cfg['store_name']??APP_NAME)?></h1><p>Supplier Portal</p></div></div>
@@ -50,6 +52,7 @@ $flash=getFlash();
   </form>
   <div class="auth-divider" style="margin-top:16px">other portals</div>
   <div class="flex gap-2 justify-center flex-wrap"><a href="index.php?p=login" class="btn btn-ghost btn-sm">Admin</a><a href="index.php?p=cust_login" class="btn btn-ghost btn-sm">Patient</a></div>
+  <div style="margin-top:12px;text-align:center"><button type="button" id="pwaInstallBtn" class="btn btn-ghost btn-block btn-sm" style="display:none;justify-content:center" data-display="inline-flex">Install App</button></div>
   <div class="auth-footer">Developed with &#x1FAC0; by <a href="https://www.barakwebsoft.com" target="_blank" rel="noopener noreferrer" class="bmq-credit-link">Barak Websoft</a></div>
 </div></div>
 <script src="<?= assetUrl('assets/js/app.js') ?>"></script></body></html>

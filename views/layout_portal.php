@@ -54,6 +54,7 @@ function portalHeader(string $title, string $type, string $activePage, array $na
     echo '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous">' . "\n";
     echo '<link rel="stylesheet" href="' . assetUrl('assets/css/app.css') . '">' . "\n";
     echo '<link rel="stylesheet" href="' . assetUrl('assets/css/erp-theme.css') . '">' . "\n";
+    echo pwaHeadMeta($storeName) . "\n";
     echo '</head><body>' . "\n";
     echo '<a href="#mainContent" class="skip-link">Skip to main content</a>' . "\n";
     echo '<div id="erpLiveRegion" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>' . "\n";
@@ -81,6 +82,7 @@ function portalHeader(string $title, string $type, string $activePage, array $na
     echo '<span class="portal-badge portal-' . $type . '">' . htmlspecialchars($c['badge'], ENT_QUOTES) . '</span>';
     echo '</div><div class="topbar-right">';
     echo '<select id="erpThemeSelect" class="erp-theme-select no-print" aria-label="Select color theme" onchange="setErpTheme(this.value)"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Auto</option></select>';
+    echo '<button type="button" id="pwaInstallBtn" class="erp-icon-btn no-print" style="display:none" aria-label="Install App" title="Install App"><i class="fa-solid fa-download"></i></button>';
     echo '<div class="user-chip"><div class="u-avatar" style="background:' . $c['ico'] . '">' . $initial . '</div><span class="u-name">' . $nameE . '</span></div>';
     echo '</div></header><main class="page-wrap" id="mainContent" tabindex="-1">' . "\n";
     echo $flashHtml;

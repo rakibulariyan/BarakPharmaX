@@ -38,6 +38,7 @@ $cfg=getSettings(); $store=storeName();
 <script>(function(){try{var p=localStorage.getItem("barakmediq_theme")||"system";var d=(p==="dark"||(p==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";document.documentElement.setAttribute("data-theme",d);}catch(e){}})();</script>
 <link rel="stylesheet" href="<?=assetUrl('assets/css/app.css')?>">
 <link rel="stylesheet" href="<?=assetUrl('assets/css/erp-theme.css')?>">
+<?= pwaHeadMeta($store) ?>
 </head><body>
 <div class="auth-page"><div class="auth-card" style="max-width:420px">
   <div class="auth-logo">
