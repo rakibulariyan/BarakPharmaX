@@ -60,7 +60,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($name !== '' && post('confirm_duplicate') !== '1') {
             $norm = fn($v) => strtolower(trim((string)$v));
             $dupVariant = $db->findOne('medicines', fn($m) =>
-                (int)$m['id'] !== $id
+                empty($m['deleted_at'])
+                && (int)$m['id'] !== $id
                 && $norm($m['name'] ?? '') === $norm($name)
                 && $norm($m['generic_name'] ?? '') === $norm($generic)
                 && $norm($m['strength'] ?? '') === $norm($strength)
@@ -74,13 +75,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($barcode !== '') {
             $dupBarcode = $db->findOne('medicines', fn($m) =>
-                strtolower(trim((string)($m['barcode'] ?? ''))) === strtolower($barcode) && (int)$m['id'] !== $id
+                empty($m['deleted_at']) && strtolower(trim((string)($m['barcode'] ?? ''))) === strtolower($barcode) && (int)$m['id'] !== $id
             );
             if ($dupBarcode) $errors[] = 'Barcode "' . $barcode . '" is already assigned to "' . ($dupBarcode['name'] ?? 'another medicine') . '".';
         }
         if ($sku !== '') {
             $dupSku = $db->findOne('medicines', fn($m) =>
-                strtolower(trim((string)($m['sku'] ?? ''))) === strtolower($sku) && (int)$m['id'] !== $id
+                empty($m['deleted_at']) && strtolower(trim((string)($m['sku'] ?? ''))) === strtolower($sku) && (int)$m['id'] !== $id
             );
             if ($dupSku) $errors[] = 'SKU "' . $sku . '" is already assigned to "' . ($dupSku['name'] ?? 'another medicine') . '".';
         }
@@ -120,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ── TOGGLE ACTIVE / INACTIVE (ARCHIVE) ────────────────────────
     if ($act === 'toggle_status' && $id) {
-        $med = $db->findOne('medicines', fn($m) => (int)$m['id'] === $id);
+        $med = $db->findOne('medicines', fn($m) => (int)$m['id'] === $id && empty($m['deleted_at']));
         if ($med) {
             $next = ($med['status'] ?? 'active') === 'active' ? 'inactive' : 'active';
             $db->update('medicines', fn($m) => (int)$m['id'] === $id, [
@@ -155,7 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if (!empty($parsed['rows']) && empty($errors)) {
-                $existingMeds = $db->table('medicines');
+                $existingMeds = array_values(array_filter($db->table('medicines'), fn($m) => empty($m['deleted_at'])));
                 $norm = fn($v) => strtolower(trim((string)$v));
                 $variantKey = fn($n, $g, $s, $df, $co) => $norm($n) . '|' . $norm($g) . '|' . $norm($s) . '|' . $norm($df) . '|' . $norm($co);
 
@@ -184,9 +185,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $row['_status'] = 'error';
                         $row['_reason'] = 'Missing medicine name';
                         $errCnt++;
-                    } elseif (!is_numeric($row['gst']) || (float)$row['gst'] < 0 || (float)$row['gst'] > 28) {
+                    } elseif (empty($row['gst_valid'])) {
                         $row['_status'] = 'error';
-                        $row['_reason'] = 'Invalid GST (' . $row['gst'] . ')';
+                        $row['_reason'] = 'Invalid GST "' . $row['gst_raw'] . '" for "' . $row['name'] . '" (must be 0–28%)';
                         $errCnt++;
                     } elseif ($row['min_stock_raw'] !== '' && (!is_numeric($row['min_stock_raw']) || (int)$row['min_stock_raw'] < 0 || (string)(int)$row['min_stock_raw'] !== (string)trim((string)$row['min_stock_raw']))) {
                         $row['_status'] = 'error';
@@ -248,7 +249,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'dosage_form'   => $r['dosage_form'] ?: $catVal,
                     'hsn_code'      => $r['hsn'],
                     'barcode'       => $r['barcode'] !== '' ? $r['barcode'] : null,
-                    'gst_percent'   => (float)$r['gst'],
+                    'gst_percent'   => $r['gst'] !== null && $r['gst'] !== '' ? (float)$r['gst'] : null,
                     'rack_location' => $r['rack'],
                     'min_stock'     => max(0, (int)$r['min_stock']),
                     'status'        => ($r['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
@@ -280,35 +281,368 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         echo "\xEF\xBB\xBF";
         $fp = fopen('php://output', 'w');
         fputcsv($fp, ['name', 'generic', 'composition', 'strength', 'company', 'dosage_form', 'hsn', 'barcode', 'gst', 'rack', 'min_stock', 'status', 'description']);
-        fputcsv($fp, ['Paracetamol 500mg', 'Paracetamol', 'Paracetamol', '500mg', 'ABC Pharmaceuticals', 'Tablet', '30049099', '8901234567890', '5', 'A-12', '20', 'active', 'Paracetamol tablet 500mg']);
-        fputcsv($fp, ['Amoxicillin 250mg', 'Amoxicillin', 'Amoxicillin', '250mg', 'XYZ Pharma', 'Capsule', '30041000', '8901234567891', '5', 'B-04', '15', 'active', 'Amoxicillin capsule 250mg']);
-        fputcsv($fp, ['Cetirizine 10mg', 'Cetirizine', 'Cetirizine', '10mg', 'ABC Pharmaceuticals', 'Tablet', '30049099', '8901234567892', '5', 'A-15', '10', 'active', 'Cetirizine tablet 10mg']);
+        fputcsv($fp, ['Paracetamol 500mg', 'Paracetamol', 'Paracetamol', '500mg', 'ABC Pharmaceuticals', 'Tablet', '30049099', '8901234567890', '5', 'A-12', '20', 'active', 'GST 5% example']);
+        fputcsv($fp, ['Amoxicillin 250mg', 'Amoxicillin', 'Amoxicillin', '250mg', 'XYZ Pharma', 'Capsule', '30041000', '8901234567891', '12%', 'B-04', '15', 'active', 'GST 12% example (percent sign allowed)']);
+        fputcsv($fp, ['Cetirizine 10mg', 'Cetirizine', 'Cetirizine', '10mg', 'ABC Pharmaceuticals', 'Tablet', '30049099', '8901234567892', '0', 'A-15', '10', 'active', 'GST 0% exempt example']);
+        fputcsv($fp, ['Vitamin C 500mg', 'Ascorbic Acid', 'Ascorbic Acid', '500mg', 'HealthCare Labs', 'Tablet', '30045010', '8901234567893', '', 'C-02', '15', 'active', 'Leave gst blank if not applicable']);
         fclose($fp);
         exit;
     }
 
+    // ── SOFT DELETE (SINGLE) ──────────────────────────────────────
     if ($act === 'delete' && $id) {
-        if ($db->count('batches', fn($b) => ($b['medicine_id'] ?? 0) === $id)) {
-            setFlash('danger', 'Cannot delete — medicine has batch records. Mark it Inactive instead.');
-        } elseif ($db->count('sales_items', fn($si) => ($si['medicine_id'] ?? 0) === $id)) {
-            setFlash('danger', 'Cannot delete — referenced in historical sales. Mark it Inactive instead.');
-        } elseif ($db->count('po_items', fn($pi) => ($pi['medicine_id'] ?? 0) === $id)) {
-            setFlash('danger', 'Cannot delete — referenced in purchase orders. Mark it Inactive instead.');
-        } elseif ($db->count('stock_adjustments', fn($sa) => ($sa['medicine_id'] ?? 0) === $id)) {
-            setFlash('danger', 'Cannot delete — has stock adjustment history. Mark it Inactive instead.');
+        $med = $db->findOne('medicines', fn($m) => (int)$m['id'] === $id && empty($m['deleted_at']));
+        if ($med) {
+            _medSoftDeleteIds($db, [$id]);
+            setFlash('success', '"' . ($med['name'] ?? 'Medicine') . '" moved to Trash.');
         } else {
-            $db->delete('medicines', fn($m) => (int)$m['id'] === $id);
-            setFlash('success', 'Medicine deleted.');
+            setFlash('danger', 'Medicine not found or already in Trash.');
         }
         header('Location: index.php?p=medicines');
         exit;
     }
+
+    // ── BULK SOFT DELETE ──────────────────────────────────────────
+    if ($act === 'bulk_delete') {
+        $ids = _medParseSelectedIds(!empty($_POST['ids']) ? $_POST['ids'] : ($_POST['ids_csv'] ?? []));
+        if (empty($ids)) {
+            setFlash('danger', 'Please select at least one medicine to delete.');
+        } else {
+            $cnt = _medSoftDeleteIds($db, $ids);
+            if ($cnt > 0) {
+                setFlash('success', $cnt . ' medicine(s) moved to Trash.');
+            } else {
+                setFlash('danger', 'No eligible active medicines were selected.');
+            }
+        }
+        header('Location: index.php?p=medicines');
+        exit;
+    }
+
+    // ── RESTORE (SINGLE) ──────────────────────────────────────────
+    if ($act === 'restore' && $id) {
+        $res = _medRestoreIds($db, [$id]);
+        if ($res['restored'] > 0) {
+            setFlash('success', 'Medicine restored to active list.');
+        } elseif (!empty($res['conflicts'])) {
+            setFlash('danger', 'Cannot restore: ' . implode('; ', $res['conflicts']));
+        } else {
+            setFlash('danger', 'Medicine not found in Trash.');
+        }
+        header('Location: index.php?p=medicines&view=trash');
+        exit;
+    }
+
+    // ── BULK RESTORE ──────────────────────────────────────────────
+    if ($act === 'bulk_restore') {
+        $ids = _medParseSelectedIds(!empty($_POST['ids']) ? $_POST['ids'] : ($_POST['ids_csv'] ?? []));
+        if (empty($ids)) {
+            setFlash('danger', 'Please select at least one medicine to restore.');
+        } else {
+            $res = _medRestoreIds($db, $ids);
+            $parts = [];
+            if ($res['restored'] > 0) $parts[] = $res['restored'] . ' medicine(s) restored.';
+            if (!empty($res['conflicts'])) $parts[] = count($res['conflicts']) . ' skipped due to conflicts (' . implode('; ', array_slice($res['conflicts'], 0, 3)) . (count($res['conflicts']) > 3 ? '...' : '') . ').';
+            setFlash($res['restored'] > 0 ? 'success' : 'danger', implode(' ', $parts) ?: 'No medicines restored.');
+        }
+        header('Location: index.php?p=medicines&view=trash');
+        exit;
+    }
+
+    // ── PERMANENT DELETE (SINGLE, ADMIN ONLY) ─────────────────────
+    if ($act === 'force_delete' && $id) {
+        if (!isAdmin()) {
+            setFlash('danger', 'Unauthorized: Only administrators can permanently delete medicines.');
+        } else {
+            $res = _medForceDeleteIds($db, [$id]);
+            if ($res['deleted'] > 0) {
+                setFlash('success', 'Medicine permanently deleted.');
+            } elseif (!empty($res['blocked'])) {
+                setFlash('danger', 'Cannot permanently delete: ' . $res['blocked'][0]);
+            } else {
+                setFlash('danger', 'Medicine not found in Trash.');
+            }
+        }
+        header('Location: index.php?p=medicines&view=trash');
+        exit;
+    }
+
+    // ── BULK PERMANENT DELETE (ADMIN ONLY) ────────────────────────
+    if ($act === 'bulk_force_delete') {
+        if (!isAdmin()) {
+            setFlash('danger', 'Unauthorized: Only administrators can permanently delete medicines.');
+        } else {
+            $ids = _medParseSelectedIds(!empty($_POST['ids']) ? $_POST['ids'] : ($_POST['ids_csv'] ?? []));
+            if (empty($ids)) {
+                setFlash('danger', 'Please select at least one medicine to permanently delete.');
+            } else {
+                $res = _medForceDeleteIds($db, $ids);
+                if ($res['deleted'] > 0 && empty($res['blocked'])) {
+                    setFlash('success', $res['deleted'] . ' medicine(s) permanently deleted.');
+                } elseif ($res['deleted'] > 0 && !empty($res['blocked'])) {
+                    setFlash('warning', $res['deleted'] . ' medicine(s) permanently deleted. ' . count($res['blocked']) . ' blocked due to existing records: ' . implode('; ', array_slice($res['blocked'], 0, 3)) . (count($res['blocked']) > 3 ? '...' : ''));
+                } elseif (!empty($res['blocked'])) {
+                    setFlash('danger', 'No medicines deleted. Blocked due to existing records: ' . implode('; ', array_slice($res['blocked'], 0, 3)) . (count($res['blocked']) > 3 ? '...' : ''));
+                } else {
+                    setFlash('danger', 'No matching trashed medicines found.');
+                }
+            }
+        }
+        header('Location: index.php?p=medicines&view=trash');
+        exit;
+    }
+}
+
+/**
+ * Parse and validate positive integer medicine IDs from form submission.
+ */
+function _medParseSelectedIds($raw): array {
+    if (is_string($raw)) $raw = explode(',', $raw);
+    if (!is_array($raw)) return [];
+    $ids = [];
+    foreach ($raw as $v) {
+        $iv = (int)$v;
+        if ($iv > 0) $ids[$iv] = $iv;
+    }
+    return array_values($ids);
+}
+
+/**
+ * Bulk-check dependent inventory/transaction records for a list of medicine IDs.
+ * Returns [medicine_id => ['batches', 'sales', 'purchase orders', 'stock adjustments']].
+ */
+function _medBulkDependencyMap($db, array $ids): array {
+    $ids = array_values(array_filter(array_map('intval', $ids), fn($x) => $x > 0));
+    if (empty($ids)) return [];
+    $deps = [];
+    if ($db instanceof MySQLDB) {
+        $pdo = $db->pdo();
+        $ph  = implode(',', array_fill(0, count($ids), '?'));
+        $tables = [
+            'batches'           => 'batches',
+            'sales_items'       => 'historical sales',
+            'po_items'          => 'purchase orders',
+            'stock_adjustments' => 'stock adjustments',
+        ];
+        foreach ($tables as $tbl => $label) {
+            try {
+                $st = $pdo->prepare("SELECT DISTINCT medicine_id FROM `{$tbl}` WHERE medicine_id IN ({$ph})");
+                foreach ($ids as $i => $mid) $st->bindValue($i + 1, $mid, PDO::PARAM_INT);
+                $st->execute();
+                foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $foundId) {
+                    $deps[(int)$foundId][] = $label;
+                }
+            } catch (Throwable $e) {}
+        }
+        return $deps;
+    }
+    $idSet = array_flip($ids);
+    $tables = [
+        'batches'           => 'batches',
+        'sales_items'       => 'historical sales',
+        'po_items'          => 'purchase orders',
+        'stock_adjustments' => 'stock adjustments',
+    ];
+    foreach ($tables as $tbl => $label) {
+        foreach ($db->table($tbl) as $row) {
+            $mid = (int)($row['medicine_id'] ?? 0);
+            if ($mid > 0 && isset($idSet[$mid])) {
+                $deps[$mid][$label] = $label;
+            }
+        }
+    }
+    foreach ($deps as $mid => $list) $deps[$mid] = array_values($list);
+    return $deps;
+}
+
+/**
+ * Soft-delete active medicines by setting deleted_at in bulk.
+ */
+function _medSoftDeleteIds($db, array $ids): int {
+    if (empty($ids)) return 0;
+    $now = date('Y-m-d H:i:s');
+    if ($db instanceof MySQLDB) {
+        $pdo = $db->pdo();
+        $ph  = implode(',', array_fill(0, count($ids), '?'));
+        $pdo->beginTransaction();
+        try {
+            $st = $pdo->prepare("UPDATE `medicines` SET `deleted_at` = ?, `updated_at` = ? WHERE `deleted_at` IS NULL AND `id` IN ({$ph})");
+            $st->bindValue(1, $now);
+            $st->bindValue(2, $now);
+            foreach ($ids as $i => $mid) $st->bindValue($i + 3, (int)$mid, PDO::PARAM_INT);
+            $st->execute();
+            $cnt = $st->rowCount();
+            $pdo->commit();
+            return $cnt;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+    }
+    $idSet = array_flip($ids);
+    return $db->update('medicines', fn($m) => isset($idSet[(int)($m['id'] ?? 0)]) && empty($m['deleted_at']), [
+        'deleted_at' => $now,
+        'updated_at' => $now,
+    ]);
+}
+
+/**
+ * Restore trashed medicines, checking for active barcode/SKU/variant conflicts.
+ */
+function _medRestoreIds($db, array $ids): array {
+    if (empty($ids)) return ['restored' => 0, 'conflicts' => []];
+    $now = date('Y-m-d H:i:s');
+    $norm = fn($v) => strtolower(trim((string)$v));
+    $variantKey = fn($m) => $norm($m['name'] ?? '') . '|' . $norm($m['generic_name'] ?? '') . '|' . $norm($m['strength'] ?? '') . '|' . $norm($m['dosage_form'] ?? '') . '|' . $norm($m['company'] ?? '');
+
+    $activeVariants = [];
+    $activeBarcodes = [];
+    $activeSkus     = [];
+    $trashedRows    = [];
+    $idSet          = array_flip($ids);
+
+    foreach ($db->table('medicines') as $m) {
+        $mid = (int)($m['id'] ?? 0);
+        if (empty($m['deleted_at'])) {
+            $activeVariants[$variantKey($m)] = true;
+            $bc = $norm($m['barcode'] ?? '');
+            $sk = $norm($m['sku'] ?? '');
+            if ($bc !== '') $activeBarcodes[$bc] = true;
+            if ($sk !== '') $activeSkus[$sk] = true;
+        } elseif (isset($idSet[$mid])) {
+            $trashedRows[] = $m;
+        }
+    }
+
+    $eligibleIds = [];
+    $conflicts   = [];
+    foreach ($trashedRows as $tm) {
+        $mid = (int)$tm['id'];
+        $lbl = ($tm['name'] ?? ('#' . $mid));
+        $vk  = $variantKey($tm);
+        $bc  = $norm($tm['barcode'] ?? '');
+        $sk  = $norm($tm['sku'] ?? '');
+        if ($bc !== '' && isset($activeBarcodes[$bc])) {
+            $conflicts[] = "\"{$lbl}\" (barcode {$tm['barcode']} already active)";
+            continue;
+        }
+        if ($sk !== '' && isset($activeSkus[$sk])) {
+            $conflicts[] = "\"{$lbl}\" (SKU {$tm['sku']} already active)";
+            continue;
+        }
+        if (isset($activeVariants[$vk])) {
+            $conflicts[] = "\"{$lbl}\" (identical active variant exists)";
+            continue;
+        }
+        $eligibleIds[] = $mid;
+        $activeVariants[$vk] = true;
+        if ($bc !== '') $activeBarcodes[$bc] = true;
+        if ($sk !== '') $activeSkus[$sk] = true;
+    }
+
+    $restored = 0;
+    if (!empty($eligibleIds)) {
+        if ($db instanceof MySQLDB) {
+            $pdo = $db->pdo();
+            $ph  = implode(',', array_fill(0, count($eligibleIds), '?'));
+            $pdo->beginTransaction();
+            try {
+                $st = $pdo->prepare("UPDATE `medicines` SET `deleted_at` = NULL, `updated_at` = ? WHERE `deleted_at` IS NOT NULL AND `id` IN ({$ph})");
+                $st->bindValue(1, $now);
+                foreach ($eligibleIds as $i => $mid) $st->bindValue($i + 2, (int)$mid, PDO::PARAM_INT);
+                $st->execute();
+                $restored = $st->rowCount();
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
+        } else {
+            $elSet = array_flip($eligibleIds);
+            $restored = $db->update('medicines', fn($m) => isset($elSet[(int)($m['id'] ?? 0)]) && !empty($m['deleted_at']), [
+                'deleted_at' => null,
+                'updated_at' => $now,
+            ]);
+        }
+    }
+    return ['restored' => $restored, 'conflicts' => $conflicts];
+}
+
+/**
+ * Permanently delete trashed medicines that have no dependent records.
+ */
+function _medForceDeleteIds($db, array $ids): array {
+    if (empty($ids)) return ['deleted' => 0, 'blocked' => []];
+    $idSet = array_flip($ids);
+    $trashed = [];
+    foreach ($db->table('medicines') as $m) {
+        $mid = (int)($m['id'] ?? 0);
+        if (isset($idSet[$mid]) && !empty($m['deleted_at'])) {
+            $trashed[$mid] = $m;
+        }
+    }
+    if (empty($trashed)) return ['deleted' => 0, 'blocked' => []];
+
+    $deps = _medBulkDependencyMap($db, array_keys($trashed));
+    $eligibleIds = [];
+    $blocked     = [];
+    foreach ($trashed as $mid => $m) {
+        if (!empty($deps[$mid])) {
+            $blocked[] = '"' . ($m['name'] ?? ('#' . $mid)) . '" (linked to ' . implode(', ', $deps[$mid]) . ')';
+        } else {
+            $eligibleIds[] = $mid;
+        }
+    }
+
+    $deleted = 0;
+    if (!empty($eligibleIds)) {
+        if ($db instanceof MySQLDB) {
+            $pdo = $db->pdo();
+            $ph  = implode(',', array_fill(0, count($eligibleIds), '?'));
+            $pdo->beginTransaction();
+            try {
+                $st = $pdo->prepare("DELETE FROM `medicines` WHERE `deleted_at` IS NOT NULL AND `id` IN ({$ph})");
+                foreach ($eligibleIds as $i => $mid) $st->bindValue($i + 1, (int)$mid, PDO::PARAM_INT);
+                $st->execute();
+                $deleted = $st->rowCount();
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
+        } else {
+            $elSet = array_flip($eligibleIds);
+            $deleted = $db->delete('medicines', fn($m) => isset($elSet[(int)($m['id'] ?? 0)]) && !empty($m['deleted_at']));
+        }
+    }
+    return ['deleted' => $deleted, 'blocked' => $blocked];
+}
+
+/**
+ * Parse and validate GST percentage from CSV/XLSX import cell.
+ * Accepts numeric values or values with trailing '%' (e.g. 12, 12%, 12.00).
+ * Empty string preserves NULL (never silently defaults to 12%).
+ */
+function _medParseGst($raw): array {
+    $rawStr = trim((string)($raw ?? ''));
+    if ($rawStr === '') {
+        return ['valid' => true, 'empty' => true, 'value' => null, 'raw' => ''];
+    }
+    $clean = trim((string)preg_replace('/\s*%$/', '', $rawStr));
+    if ($clean !== '' && is_numeric($clean)) {
+        $num = round((float)$clean, 2);
+        if ($num >= 0 && $num <= 28) {
+            return ['valid' => true, 'empty' => false, 'value' => $num, 'raw' => $rawStr];
+        }
+    }
+    return ['valid' => false, 'empty' => false, 'value' => null, 'raw' => $rawStr];
 }
 
 // ── PARSERS (CSV & DOMDocument XLSX) ──────────────────────────────
 function mapImportRow(array $map): array {
     $name   = trim((string)($map['name'] ?? $map['medicine_name'] ?? $map['medicine'] ?? ''));
-    $gstRaw = trim((string)($map['gst'] ?? $map['gst_percent'] ?? $map['gst_rate'] ?? '12'));
+    $gstRaw = trim((string)($map['gst'] ?? $map['gst_percent'] ?? $map['gst_rate'] ?? $map['gst_pct'] ?? $map['gst%'] ?? ''));
+    $gstParsed = _medParseGst($gstRaw);
     $msRaw  = trim((string)($map['min_stock'] ?? ''));
     $stRaw  = strtolower(trim((string)($map['status'] ?? 'active')));
     return [
@@ -321,7 +655,9 @@ function mapImportRow(array $map): array {
         'dosage_form'   => trim((string)($map['dosage_form'] ?? $map['form'] ?? $map['category'] ?? '')),
         'hsn'           => trim((string)($map['hsn'] ?? $map['hsn_code'] ?? '')),
         'barcode'       => trim((string)($map['barcode'] ?? $map['sku'] ?? '')),
-        'gst'           => $gstRaw === '' ? 12 : $gstRaw,
+        'gst_raw'       => $gstRaw,
+        'gst_valid'     => $gstParsed['valid'],
+        'gst'           => $gstParsed['value'],
         'rack'          => trim((string)($map['rack'] ?? $map['rack_location'] ?? '')),
         'min_stock_raw' => $msRaw,
         'min_stock'     => $msRaw === '' ? 10 : (is_numeric($msRaw) ? max(0, (int)$msRaw) : 10),
@@ -445,23 +781,28 @@ function _medStockMap($db): array {
     return $map;
 }
 
-function _medFilteredAll($db, string $q, string $fcat, string $fstatus): array {
+function _medFilteredAll($db, string $q, string $fcat, string $fstatus, bool $trash = false): array {
     if ($db instanceof MySQLDB) {
         $pdo = $db->pdo();
-        $where = ['1=1']; $vals = [];
+        $where = [$trash ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL']; $vals = [];
         if ($q !== '') {
             $ql = '%' . $q . '%';
             $where[] = '(name LIKE ? OR company LIKE ? OR generic_name LIKE ? OR composition LIKE ? OR barcode LIKE ? OR sku LIKE ?)';
             array_push($vals, $ql, $ql, $ql, $ql, $ql, $ql);
         }
-        if ($fcat !== '')    { $where[] = '(category=? OR dosage_form=?)'; $vals[] = $fcat; $vals[] = $fcat; }
-        if ($fstatus !== '') { $where[] = 'status=?'; $vals[] = $fstatus; }
-        $st = $pdo->prepare("SELECT * FROM medicines WHERE " . implode(' AND ', $where) . " ORDER BY name ASC");
+        if (!$trash && $fcat !== '')    { $where[] = '(category=? OR dosage_form=?)'; $vals[] = $fcat; $vals[] = $fcat; }
+        if (!$trash && $fstatus !== '') { $where[] = 'status=?'; $vals[] = $fstatus; }
+        $orderBy = $trash ? 'deleted_at DESC, id DESC' : 'name ASC, id ASC';
+        $st = $pdo->prepare("SELECT * FROM medicines WHERE " . implode(' AND ', $where) . " ORDER BY {$orderBy}");
         $st->execute($vals);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     }
-    $meds = $db->table('medicines');
-    usort($meds, fn($a, $b) => strcasecmp($a['name'], $b['name']));
+    $meds = array_values(array_filter($db->table('medicines'), fn($m) => $trash ? !empty($m['deleted_at']) : empty($m['deleted_at'])));
+    if ($trash) {
+        usort($meds, fn($a, $b) => strcmp((string)($b['deleted_at'] ?? ''), (string)($a['deleted_at'] ?? '')) ?: ((int)($b['id'] ?? 0) <=> (int)($a['id'] ?? 0)));
+    } else {
+        usort($meds, fn($a, $b) => strcasecmp($a['name'] ?? '', $b['name'] ?? ''));
+    }
     if ($q !== '') {
         $ql = strtolower($q);
         $meds = array_values(array_filter($meds, fn($m) =>
@@ -473,8 +814,8 @@ function _medFilteredAll($db, string $q, string $fcat, string $fstatus): array {
             str_contains(strtolower($m['sku'] ?? ''), $ql)
         ));
     }
-    if ($fcat !== '')    $meds = array_values(array_filter($meds, fn($m) => ($m['category'] ?? '') === $fcat || ($m['dosage_form'] ?? '') === $fcat));
-    if ($fstatus !== '') $meds = array_values(array_filter($meds, fn($m) => ($m['status'] ?? 'active') === $fstatus));
+    if (!$trash && $fcat !== '')    $meds = array_values(array_filter($meds, fn($m) => ($m['category'] ?? '') === $fcat || ($m['dosage_form'] ?? '') === $fcat));
+    if (!$trash && $fstatus !== '') $meds = array_values(array_filter($meds, fn($m) => ($m['status'] ?? 'active') === $fstatus));
     return $meds;
 }
 
@@ -504,7 +845,7 @@ if (get('action') === 'export_csv') {
             csvSafe($m['company'] ?? ''),
             csvSafe($m['dosage_form'] ?? ''),
             csvSafe($m['hsn_code'] ?? ''),
-            $m['gst_percent'] ?? 12,
+            ($m['gst_percent'] !== null && $m['gst_percent'] !== '') ? (float)$m['gst_percent'] : '',
             csvSafe($bcSku),
             csvSafe($m['rack_location'] ?? ''),
             (int)($stMap[$mid] ?? 0),
@@ -537,7 +878,7 @@ if (get('action') === 'export_xlsx') {
             csvSafe($m['company'] ?? ''),
             csvSafe($m['dosage_form'] ?? ''),
             csvSafe($m['hsn_code'] ?? ''),
-            $m['gst_percent'] ?? 12,
+            ($m['gst_percent'] !== null && $m['gst_percent'] !== '') ? (float)$m['gst_percent'] : '',
             csvSafe($bcSku),
             csvSafe($m['rack_location'] ?? ''),
             (int)($stMap[$mid] ?? 0),
@@ -592,33 +933,35 @@ if (get('action') === 'export_xlsx') {
 }
 
 // ── FILTER & PAGINATE LIST ────────────────────────────────────────
+$isTrash = get('view', '') === 'trash';
 $rawQ    = get('q', get('search', ''));
 $q       = trim((string)preg_replace('/\s+/', ' ', (string)$rawQ));
-$fcat    = trim((string)get('fcat', get('category', '')));
-$fstatus = trim((string)get('fstatus', get('status', '')));
+$fcat    = $isTrash ? '' : trim((string)get('fcat', get('category', '')));
+$fstatus = $isTrash ? '' : trim((string)get('fstatus', get('status', '')));
 $perPage = getInt('per_page', 25);
 if (!in_array($perPage, [25, 50, 100], true)) $perPage = 25;
 $page    = max(1, getInt('page', 1));
 
 if ($db instanceof MySQLDB) {
     $pdo   = $db->pdo();
-    $where = ['1=1'];
+    $where = [$isTrash ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL'];
     $vals  = [];
     if ($q !== '') {
         $ql = '%' . $q . '%';
         $where[] = '(name LIKE ? OR generic_name LIKE ? OR composition LIKE ? OR strength LIKE ? OR company LIKE ? OR barcode LIKE ? OR sku LIKE ? OR hsn_code LIKE ?)';
         array_push($vals, $ql, $ql, $ql, $ql, $ql, $ql, $ql, $ql);
     }
-    if ($fcat !== '')    { $where[] = '(category=? OR dosage_form=?)'; $vals[] = $fcat; $vals[] = $fcat; }
-    if ($fstatus !== '') { $where[] = 'status=?';   $vals[] = $fstatus; }
+    if (!$isTrash && $fcat !== '')    { $where[] = '(category=? OR dosage_form=?)'; $vals[] = $fcat; $vals[] = $fcat; }
+    if (!$isTrash && $fstatus !== '') { $where[] = 'status=?';   $vals[] = $fstatus; }
     $whereSQL = implode(' AND ', $where);
+    $orderSQL = $isTrash ? 'deleted_at DESC, id DESC' : 'name ASC, id ASC';
     $cntSt = $pdo->prepare("SELECT COUNT(*) FROM medicines WHERE {$whereSQL}");
     $cntSt->execute($vals);
     $total  = (int)$cntSt->fetchColumn();
     $pages  = max(1, (int)ceil($total / $perPage));
     if ($page > $pages) $page = $pages;
     $offset = ($page - 1) * $perPage;
-    $st = $pdo->prepare("SELECT * FROM medicines WHERE {$whereSQL} ORDER BY name ASC, id ASC LIMIT ? OFFSET ?");
+    $st = $pdo->prepare("SELECT * FROM medicines WHERE {$whereSQL} ORDER BY {$orderSQL} LIMIT ? OFFSET ?");
     foreach ($vals as $idx => $v) {
         $st->bindValue($idx + 1, $v);
     }
@@ -628,14 +971,14 @@ if ($db instanceof MySQLDB) {
     $meds = $st->fetchAll(PDO::FETCH_ASSOC);
     $pag  = ['items' => $meds, 'total' => $total, 'pages' => $pages, 'current' => $page, 'per_page' => $perPage];
 } else {
-    $meds = _medFilteredAll($db, $q, $fcat, $fstatus);
+    $meds = _medFilteredAll($db, $q, $fcat, $fstatus, $isTrash);
     $pag = paginate($meds, $page, $perPage);
     $pag['per_page'] = $perPage;
 }
 
 $edit = null;
-if (get('action') === 'edit' && getInt('id')) {
-    $edit = $db->findOne('medicines', fn($m) => (int)$m['id'] === getInt('id'));
+if (!$isTrash && get('action') === 'edit' && getInt('id')) {
+    $edit = $db->findOne('medicines', fn($m) => (int)$m['id'] === getInt('id') && empty($m['deleted_at']));
 }
 if (!empty($_SESSION['med_import']) && empty($importPreview)) {
     $importPreview = $_SESSION['med_import'];
@@ -678,8 +1021,9 @@ if (!empty($pageIds)) {
     }
 }
 
-function _renderMedicineRowsHtml(array $items, array $medStockMap): string {
+function _renderMedicineRowsHtml(array $items, array $medStockMap, bool $isTrash = false): string {
     ob_start();
+    $canForceDelete = isAdmin();
     foreach ($items as $m):
         $mid      = (int)$m['id'];
         $stock    = $medStockMap[$mid] ?? 0;
@@ -690,6 +1034,9 @@ function _renderMedicineRowsHtml(array $items, array $medStockMap): string {
         $bcVal    = trim((string)($m['barcode'] ?? ''));
     ?>
       <tr>
+        <td style="text-align:center;width:40px">
+          <input type="checkbox" class="med-row-chk" value="<?= $mid ?>" data-name="<?= e($m['name']) ?>" aria-label="Select <?= e($m['name']) ?>">
+        </td>
         <td class="med-col-sticky">
           <div class="fw-600 med-wrap-cell"><?= e($m['name']) ?></div>
           <?php if (!empty($m['description'])): ?>
@@ -700,7 +1047,18 @@ function _renderMedicineRowsHtml(array $items, array $medStockMap): string {
         <td class="text-sm med-wrap-cell"><?= e($compStr ?: '—') ?></td>
         <td class="text-sm med-wrap-cell"><?= e($m['company'] ?: '—') ?></td>
         <td><?php if ($formLbl !== ''): ?><span class="chip chip-blue"><?= e($formLbl) ?></span><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
-        <td class="text-sm tr"><?= e($m['gst_percent'] ?? 0) ?>%</td>
+        <?php if ($isTrash): ?>
+        <td class="text-sm text-muted"><?= !empty($m['deleted_at']) ? e(dateTimeF((string)$m['deleted_at'])) : '—' ?></td>
+        <td class="tr">
+          <div class="med-actions-group">
+            <button type="button" class="btn btn-primary btn-sm js-med-action" data-med-action="restore" data-med-id="<?= $mid ?>" data-med-name="<?= e($m['name']) ?>" aria-label="Restore <?= e($m['name']) ?>">Restore</button>
+            <?php if ($canForceDelete): ?>
+            <button type="button" class="btn btn-danger btn-sm js-med-action" data-med-action="force_delete" data-med-id="<?= $mid ?>" data-med-name="<?= e($m['name']) ?>" aria-label="Permanently Delete <?= e($m['name']) ?>">Permanently Delete</button>
+            <?php endif; ?>
+          </div>
+        </td>
+        <?php else: ?>
+        <td class="text-sm tr"><?= ($m['gst_percent'] !== null && $m['gst_percent'] !== '') ? (e($m['gst_percent']) . '%') : '<span class="text-muted">—</span>' ?></td>
         <td class="text-xs"><?php if ($bcVal !== ''): ?><span class="med-barcode"><?= e($bcVal) ?></span><?php else: ?><span class="text-muted">—</span><?php endif; ?></td>
         <td class="text-sm text-muted"><?= e($m['rack_location'] ?: '—') ?></td>
         <td>
@@ -721,12 +1079,10 @@ function _renderMedicineRowsHtml(array $items, array $medStockMap): string {
               <?= csrfField() ?><input type="hidden" name="action" value="toggle_status"><input type="hidden" name="id" value="<?= $mid ?>">
               <button type="submit" class="btn btn-ghost btn-sm" aria-label="<?= $isActive ? 'Archive' : 'Activate' ?> <?= e($m['name']) ?>"><?= $isActive ? 'Archive' : 'Activate' ?></button>
             </form>
-            <form method="POST" style="display:inline">
-              <?= csrfField() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= $mid ?>">
-              <button type="submit" class="btn btn-danger btn-sm" data-confirm="Delete &quot;<?= e($m['name']) ?>&quot;?" aria-label="Delete <?= e($m['name']) ?>">Delete</button>
-            </form>
+            <button type="button" class="btn btn-danger btn-sm js-med-action" data-med-action="delete" data-med-id="<?= $mid ?>" data-med-name="<?= e($m['name']) ?>" aria-label="Delete <?= e($m['name']) ?>">Delete</button>
           </div>
         </td>
+        <?php endif; ?>
       </tr>
     <?php endforeach;
     return ob_get_clean();
@@ -738,9 +1094,10 @@ if (get('ajax') === '1') {
     $totalRec = (int)$pag['total'];
     $startRec = $totalRec > 0 ? (($pag['current'] - 1) * $perPage + 1) : 0;
     $endRec   = min($totalRec, $pag['current'] * $perPage);
-    $basePgUrl = 'index.php?p=medicines&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus) . '&per_page=' . $perPage;
+    $basePgUrl = 'index.php?p=medicines' . ($isTrash ? '&view=trash' : '') . '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus) . '&per_page=' . $perPage;
     echo json_encode([
         'ok'          => true,
+        'view'        => $isTrash ? 'trash' : 'active',
         'q'           => $q,
         'fcat'        => $fcat,
         'fstatus'     => $fstatus,
@@ -751,41 +1108,57 @@ if (get('ajax') === '1') {
         'start_rec'   => $startRec,
         'end_rec'     => $endRec,
         'empty'       => empty($pag['items']),
-        'tbody_html'  => _renderMedicineRowsHtml($pag['items'], $medStockMap),
+        'tbody_html'  => _renderMedicineRowsHtml($pag['items'], $medStockMap, $isTrash),
         'pager_html'  => pagerHtml($pag, $basePgUrl),
         'export_qs'   => '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus),
     ]);
     exit;
 }
 
-adminHeader('Medicines', 'medicines');
+adminHeader($isTrash ? 'Medicine Trash' : 'Medicines', 'medicines');
 $cats = array_column($db->table('categories'), 'name');
 sort($cats);
-$totalRegistered = (int)$db->count('medicines');
+if ($db instanceof MySQLDB) {
+    $totalRegistered = (int)$db->pdo()->query("SELECT COUNT(*) FROM medicines WHERE deleted_at IS NULL")->fetchColumn();
+    $trashCount      = (int)$db->pdo()->query("SELECT COUNT(*) FROM medicines WHERE deleted_at IS NOT NULL")->fetchColumn();
+} else {
+    $allMedsCount    = $db->table('medicines');
+    $totalRegistered = count(array_filter($allMedsCount, fn($m) => empty($m['deleted_at'])));
+    $trashCount      = count(array_filter($allMedsCount, fn($m) => !empty($m['deleted_at'])));
+}
 ?>
 <div class="page-hdr">
   <div>
-    <div class="page-title">Medicines</div>
-    <div class="page-sub"><?= $totalRegistered ?> registered medicine(s)</div>
+    <div class="page-title"><?= $isTrash ? 'Medicine Trash' : 'Medicines' ?></div>
+    <div class="page-sub"><?= $isTrash ? ($trashCount . ' deleted medicine(s) in Trash') : ($totalRegistered . ' registered medicine(s)') ?></div>
   </div>
-  <div class="page-actions">
-    <div style="position:relative;display:inline-block" id="exportWrap">
-      <button class="btn btn-ghost" onclick="toggleExportMenu()" type="button" aria-haspopup="true" aria-expanded="false" id="exportBtn">
-        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:4px"><path d="M3 17h14M10 3v10M6 9l4 4 4-4"/></svg>Export
-        <svg viewBox="0 0 12 8" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-left:2px"><polyline points="1 1 6 7 11 1"/></svg>
-      </button>
-      <div id="exportMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1.5px solid var(--navy);border-radius:var(--rl);box-shadow:0 6px 20px rgba(10,35,66,.13);z-index:9999;min-width:165px;overflow:hidden">
-        <?php $expQs = '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus); ?>
-        <a id="medExportCsvLink" href="index.php?p=medicines&amp;action=export_csv<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none;border-bottom:1px solid var(--g2)">Export as CSV</a>
-        <a id="medExportXlsxLink" href="index.php?p=medicines&amp;action=export_xlsx<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--g8);text-decoration:none">Export as Excel (.xlsx)</a>
+  <div class="page-actions flex gap-2 flex-wrap">
+    <?php if ($isTrash): ?>
+      <a href="index.php?p=medicines" class="btn btn-ghost">
+        <i class="fa-solid fa-arrow-left me-1"></i> Back to Medicines
+      </a>
+    <?php else: ?>
+      <a href="index.php?p=medicines&amp;view=trash" class="btn btn-ghost">
+        <i class="fa-regular fa-trash-can me-1"></i> Trash<?= $trashCount > 0 ? ' <span class="chip chip-red" style="margin-left:4px;padding:1px 6px;font-size:.7rem">' . $trashCount . '</span>' : '' ?>
+      </a>
+      <div style="position:relative;display:inline-block" id="exportWrap">
+        <button class="btn btn-ghost" onclick="toggleExportMenu()" type="button" aria-haspopup="true" aria-expanded="false" id="exportBtn">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:4px"><path d="M3 17h14M10 3v10M6 9l4 4 4-4"/></svg>Export
+          <svg viewBox="0 0 12 8" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-left:2px"><polyline points="1 1 6 7 11 1"/></svg>
+        </button>
+        <div id="exportMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);background:var(--erp-surface,#fff);border:1.5px solid var(--navy);border-radius:var(--rl);box-shadow:0 6px 20px rgba(10,35,66,.13);z-index:9999;min-width:165px;overflow:hidden">
+          <?php $expQs = '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus); ?>
+          <a id="medExportCsvLink" href="index.php?p=medicines&amp;action=export_csv<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--erp-text,var(--g8));text-decoration:none;border-bottom:1px solid var(--erp-border,var(--g2))">Export as CSV</a>
+          <a id="medExportXlsxLink" href="index.php?p=medicines&amp;action=export_xlsx<?= e($expQs) ?>" style="display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:.82rem;color:var(--erp-text,var(--g8));text-decoration:none">Export as Excel (.xlsx)</a>
+        </div>
       </div>
-    </div>
-    <button type="button" class="btn btn-ghost" onclick="toggleImport()" id="importToggleBtn">
-      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:4px"><path d="M3 3h14M10 17V7M6 11l4-4 4 4"/></svg>Import
-    </button>
-    <button type="button" class="btn btn-primary" onclick="openModal('mModal')">
-      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="vertical-align:middle;margin-right:4px"><line x1="10" y1="4" x2="10" y2="16"/><line x1="4" y1="10" x2="16" y2="10"/></svg>Add Medicine
-    </button>
+      <button type="button" class="btn btn-ghost" onclick="toggleImport()" id="importToggleBtn">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" style="vertical-align:middle;margin-right:4px"><path d="M3 3h14M10 17V7M6 11l4-4 4 4"/></svg>Import
+      </button>
+      <button type="button" class="btn btn-primary" onclick="openModal('mModal')">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="vertical-align:middle;margin-right:4px"><line x1="10" y1="4" x2="10" y2="16"/><line x1="4" y1="10" x2="16" y2="10"/></svg>Add Medicine
+      </button>
+    <?php endif; ?>
   </div>
 </div>
 
@@ -808,7 +1181,7 @@ $totalRegistered = (int)$db->count('medicines');
             <button type="submit" class="btn btn-primary">Preview</button>
             <button type="submit" form="sampleCsvForm" formnovalidate class="btn btn-ghost">Download Sample CSV</button>
           </div>
-          <div class="form-hint" style="margin-top:8px">Required header: <strong>name</strong>. Optional: generic, composition, strength, company, category, dosage_form, hsn, barcode, gst, rack, min_stock.</div>
+          <div class="form-hint" style="margin-top:8px">Required header: <strong>name</strong>. Optional: generic, composition, strength, company, category, dosage_form, hsn, barcode, <strong>gst</strong> (0–28%, e.g. 5, 12%, 0, or leave blank), rack, min_stock.</div>
         </form>
         <form id="sampleCsvForm" method="POST" style="display:none"><?= csrfField() ?><input type="hidden" name="action" value="sample_csv"></form>
       <?php else: ?>
@@ -833,7 +1206,7 @@ $totalRegistered = (int)$db->count('medicines');
                 <td class="fw-600"><?= e($r['name'] ?: '—') ?></td>
                 <td><?= e($r['company'] ?: '—') ?></td>
                 <td class="mono text-xs"><?= e($r['barcode'] ?: '—') ?></td>
-                <td><?= e($r['gst']) ?>%</td>
+                <td><?= ($r['gst'] !== null && $r['gst'] !== '') ? (e($r['gst']) . '%') : (!empty($r['gst_raw']) ? e($r['gst_raw']) : '<span class="text-muted">—</span>') ?></td>
                 <td class="text-xs text-muted"><?= e($r['_reason'] ?? '') ?></td>
               </tr>
             <?php endforeach; ?>
@@ -859,13 +1232,15 @@ $totalRegistered = (int)$db->count('medicines');
   <div class="card-body" style="padding:10px 16px">
     <form method="GET" class="med-toolbar" id="medFilterForm" onsubmit="return false">
       <input type="hidden" name="p" value="medicines">
+      <?php if ($isTrash): ?><input type="hidden" name="view" value="trash"><?php endif; ?>
       <input type="hidden" name="per_page" id="medPerPageHidden" value="<?= (int)$perPage ?>">
       <div class="med-search-box">
         <i class="fa-solid fa-magnifying-glass med-search-ico" aria-hidden="true"></i>
-        <label for="lsearch" class="visually-hidden">Search medicines</label>
-        <input type="text" class="form-control" name="q" id="lsearch" value="<?= e($q) ?>" placeholder="Search name, generic, composition, strength, manufacturer, barcode or HSN..." autocomplete="off">
+        <label for="lsearch" class="visually-hidden">Search <?= $isTrash ? 'deleted ' : '' ?>medicines</label>
+        <input type="text" class="form-control" name="q" id="lsearch" value="<?= e($q) ?>" placeholder="<?= $isTrash ? 'Search deleted medicines by name, generic, composition, manufacturer or barcode...' : 'Search name, generic, composition, strength, manufacturer, barcode or HSN...' ?>" autocomplete="off">
         <button type="button" id="medClearSearch" class="med-search-clear<?= $q !== '' ? ' visible' : '' ?>" aria-label="Clear search" title="Clear search">&#x2715;</button>
       </div>
+      <?php if (!$isTrash): ?>
       <select class="form-control" name="fcat" id="medFilterCat" aria-label="Filter by category" style="width:auto;min-width:145px">
         <option value="">All Categories</option>
         <?php foreach ($cats as $c): ?><option value="<?= e($c) ?>" <?= $fcat === $c ? 'selected' : '' ?>><?= e($c) ?></option><?php endforeach; ?>
@@ -875,9 +1250,36 @@ $totalRegistered = (int)$db->count('medicines');
         <option value="active" <?= $fstatus === 'active' ? 'selected' : '' ?>>Active</option>
         <option value="inactive" <?= $fstatus === 'inactive' ? 'selected' : '' ?>>Inactive</option>
       </select>
+      <?php endif; ?>
       <span id="medSearchSpinner" class="chip chip-blue" style="display:none"><i class="fa-solid fa-spinner fa-spin me-1"></i> Searching...</span>
       <button type="button" id="medClearAllBtn" class="btn btn-ghost btn-sm" style="<?= ($q !== '' || $fcat !== '' || $fstatus !== '') ? '' : 'display:none' ?>">Clear Filters</button>
     </form>
+  </div>
+</div>
+
+<!-- ── Bulk Actions Toolbar ── -->
+<div class="card mb-2" id="medBulkBar" style="display:none;border-color:var(--navy)">
+  <div class="card-body flex items-center justify-between flex-wrap gap-2" style="padding:10px 16px">
+    <div class="flex items-center gap-2">
+      <span class="chip chip-blue" id="medSelCounter">0 medicines selected</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="medClearSelBtn">Clear Selection</button>
+    </div>
+    <div class="flex items-center gap-2 flex-wrap">
+      <?php if ($isTrash): ?>
+        <button type="button" class="btn btn-primary btn-sm js-med-bulk" id="medBulkRestoreBtn" data-med-bulk="bulk_restore" disabled>
+          <i class="fa-solid fa-rotate-left me-1"></i> Bulk Restore
+        </button>
+        <?php if (isAdmin()): ?>
+        <button type="button" class="btn btn-danger btn-sm js-med-bulk" id="medBulkForceDelBtn" data-med-bulk="bulk_force_delete" disabled>
+          <i class="fa-solid fa-trash me-1"></i> Bulk Permanently Delete
+        </button>
+        <?php endif; ?>
+      <?php else: ?>
+        <button type="button" class="btn btn-danger btn-sm js-med-bulk" id="medBulkDeleteBtn" data-med-bulk="bulk_delete" disabled>
+          <i class="fa-regular fa-trash-can me-1"></i> Bulk Delete
+        </button>
+      <?php endif; ?>
+    </div>
   </div>
 </div>
 
@@ -887,37 +1289,45 @@ $totalRegistered = (int)$db->count('medicines');
   <button type="button" class="alert-close" aria-label="Close error" onclick="this.parentElement.style.display='none'">&#x2715;</button>
 </div>
 
-<!-- ── Medicines Master Table ── -->
+<!-- ── Medicines Master / Trash Table ── -->
 <div class="card">
   <div class="card-hdr">
-    <div class="card-title">Medicine Master List</div>
+    <div class="card-title"><?= $isTrash ? 'Deleted Medicines (Trash)' : 'Medicine Master List' ?></div>
     <span class="text-sm text-muted" id="medHeaderCount"><?= number_format((int)$pag['total']) ?> result(s)</span>
   </div>
   <div class="card-body p0" id="medListBody">
     <div id="medEmptyState" class="empty-state" style="padding:36px 20px;<?= empty($pag['items']) ? '' : 'display:none' ?>">
-      <p>No medicines found matching your search.</p>
-      <button type="button" class="btn btn-primary btn-sm" id="medEmptyClearBtn">Clear Search</button>
+      <p><?= $isTrash ? 'Trash is empty or no deleted medicines match your search.' : 'No medicines found matching your search.' ?></p>
+      <button type="button" class="btn btn-primary btn-sm" id="medEmptyClearBtn" style="<?= ($q !== '' || $fcat !== '' || $fstatus !== '') ? '' : 'display:none' ?>">Clear Search</button>
     </div>
     <div id="medTableSection" style="<?= empty($pag['items']) ? 'display:none' : '' ?>">
       <div class="table-wrap med-table-wrap" id="medTableWrap">
         <table class="tbl med-master-tbl" id="lsearchTbl">
           <thead>
             <tr>
-              <th class="med-col-sticky">Medicine Name</th>
-              <th>Generic</th>
+              <th style="width:40px;text-align:center">
+                <input type="checkbox" id="medSelectAll" aria-label="Select all medicines on current page">
+              </th>
+              <th class="med-col-sticky"><?= $isTrash ? 'Deleted Medicine Name' : 'Medicine Name' ?></th>
+              <th>Generic Name</th>
               <th>Composition / Strength</th>
               <th>Manufacturer</th>
               <th>Dosage Form</th>
+              <?php if ($isTrash): ?>
+              <th>Deleted Date</th>
+              <th class="tr">Actions</th>
+              <?php else: ?>
               <th class="tr">GST</th>
               <th>Barcode</th>
               <th>Rack</th>
               <th>Current Stock</th>
               <th>Status</th>
               <th class="tr">Actions</th>
+              <?php endif; ?>
             </tr>
           </thead>
           <tbody id="medTbody">
-          <?= _renderMedicineRowsHtml($pag['items'], $medStockMap) ?>
+          <?= _renderMedicineRowsHtml($pag['items'], $medStockMap, $isTrash) ?>
           </tbody>
         </table>
       </div>
@@ -925,7 +1335,7 @@ $totalRegistered = (int)$db->count('medicines');
         $totalRec = (int)$pag['total'];
         $startRec = $totalRec > 0 ? (($pag['current'] - 1) * $perPage + 1) : 0;
         $endRec   = min($totalRec, $pag['current'] * $perPage);
-        $basePgUrl = 'index.php?p=medicines&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus) . '&per_page=' . $perPage;
+        $basePgUrl = 'index.php?p=medicines' . ($isTrash ? '&view=trash' : '') . '&q=' . urlencode($q) . '&fcat=' . urlencode($fcat) . '&fstatus=' . urlencode($fstatus) . '&per_page=' . $perPage;
       ?>
       <div class="med-pager-bar" id="medPagerBar">
         <div class="med-pager-meta">
@@ -1154,6 +1564,7 @@ document.addEventListener('DOMContentLoaded', function () {
     setLoadingState(true);
     if (errBanner) errBanner.style.display = 'none';
 
+    var isTrashView = <?= $isTrash ? 'true' : 'false' ?>;
     var qs = new URLSearchParams({
       p: 'medicines',
       q: st.q,
@@ -1163,6 +1574,7 @@ document.addEventListener('DOMContentLoaded', function () {
       page: String(st.page),
       ajax: '1'
     });
+    if (isTrashView) qs.set('view', 'trash');
 
     var fetchOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
     if (activeAbort) fetchOpts.signal = activeAbort.signal;
@@ -1182,6 +1594,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
         // Sync URL without reload
         var urlQs = new URLSearchParams({ p: 'medicines' });
+        if (res.view === 'trash') urlQs.set('view', 'trash');
         if (res.q) urlQs.set('q', res.q);
         if (res.fcat) urlQs.set('fcat', res.fcat);
         if (res.fstatus) urlQs.set('fstatus', res.fstatus);
@@ -1214,6 +1627,7 @@ document.addEventListener('DOMContentLoaded', function () {
           }
         }
         if (liveRegion) liveRegion.textContent = res.total + ' medicines found.';
+        if (window.medSyncCheckboxes) window.medSyncCheckboxes();
       })
       .catch(function (err) {
         if (err && err.name === 'AbortError') return;
@@ -1292,5 +1706,243 @@ document.addEventListener('DOMContentLoaded', function () {
     fetchMedicines(st, false);
   });
 });
+
+/* ── Bulk Selection & Professional Confirmation Modal ── */
+(function () {
+  var selectedIds = new Set();
+  var selectAllEl = document.getElementById('medSelectAll');
+  var bulkBar     = document.getElementById('medBulkBar');
+  var selCounter  = document.getElementById('medSelCounter');
+  var clearSelBtn = document.getElementById('medClearSelBtn');
+  var tbody       = document.getElementById('medTbody');
+
+  var bulkBtns = [
+    document.getElementById('medBulkDeleteBtn'),
+    document.getElementById('medBulkRestoreBtn'),
+    document.getElementById('medBulkForceDelBtn')
+  ].filter(Boolean);
+
+  function updateBulkUI() {
+    var count = selectedIds.size;
+    if (selCounter) {
+      selCounter.textContent = count + (count === 1 ? ' medicine selected' : ' medicines selected');
+    }
+    if (bulkBar) {
+      bulkBar.style.display = count > 0 ? '' : 'none';
+    }
+    bulkBtns.forEach(function (b) { b.disabled = count === 0; });
+
+    if (selectAllEl && tbody) {
+      var rowChks = tbody.querySelectorAll('.med-row-chk');
+      var checkedOnPage = 0;
+      rowChks.forEach(function (c) {
+        c.checked = selectedIds.has(String(c.value));
+        if (c.checked) checkedOnPage++;
+      });
+      selectAllEl.checked = rowChks.length > 0 && checkedOnPage === rowChks.length;
+      selectAllEl.indeterminate = checkedOnPage > 0 && checkedOnPage < rowChks.length;
+    }
+  }
+
+  window.medSyncCheckboxes = updateBulkUI;
+
+  if (tbody) {
+    tbody.addEventListener('change', function (e) {
+      if (!e.target.classList.contains('med-row-chk')) return;
+      var val = String(e.target.value);
+      if (e.target.checked) selectedIds.add(val);
+      else selectedIds.delete(val);
+      updateBulkUI();
+    });
+  }
+
+  if (selectAllEl && tbody) {
+    selectAllEl.addEventListener('change', function () {
+      var checked = selectAllEl.checked;
+      tbody.querySelectorAll('.med-row-chk').forEach(function (c) {
+        var val = String(c.value);
+        c.checked = checked;
+        if (checked) selectedIds.add(val);
+        else selectedIds.delete(val);
+      });
+      updateBulkUI();
+    });
+  }
+
+  if (clearSelBtn) {
+    clearSelBtn.addEventListener('click', function () {
+      selectedIds.clear();
+      updateBulkUI();
+    });
+  }
+
+  function openConfirm(opts) {
+    var modal = document.getElementById('medConfirmModal');
+    var titleEl = document.getElementById('medConfirmTitle');
+    var msgEl   = document.getElementById('medConfirmMsg');
+    var warnEl  = document.getElementById('medConfirmWarn');
+    var okBtn   = document.getElementById('medConfirmOkBtn');
+    var form    = document.getElementById('medActionForm');
+    var actInp  = document.getElementById('medActionName');
+    var idInp   = document.getElementById('medActionId');
+    var idsWrap = document.getElementById('medActionIdsWrap');
+    if (!modal || !form) return;
+
+    titleEl.textContent = opts.title;
+    msgEl.textContent   = opts.message;
+    if (warnEl) {
+      if (opts.warning) {
+        warnEl.textContent = opts.warning;
+        warnEl.style.display = '';
+      } else {
+        warnEl.style.display = 'none';
+      }
+    }
+    okBtn.textContent = opts.btnLabel;
+    okBtn.className   = 'btn ' + (opts.btnClass || 'btn-danger');
+
+    var idsCsvInp = document.getElementById('medActionIdsCsv');
+    actInp.value = opts.action;
+    idInp.value  = opts.id || '';
+    idsWrap.innerHTML = '';
+    if (idsCsvInp) idsCsvInp.value = (opts.ids && opts.ids.length) ? opts.ids.join(',') : '';
+    if (opts.ids && opts.ids.length) {
+      opts.ids.forEach(function (idVal) {
+        var h = document.createElement('input');
+        h.type = 'hidden';
+        h.name = 'ids[]';
+        h.value = idVal;
+        idsWrap.appendChild(h);
+      });
+    }
+    modal.classList.add('open');
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('.js-med-action');
+    if (!btn) return;
+    e.preventDefault();
+    var act  = btn.getAttribute('data-med-action');
+    var id   = parseInt(btn.getAttribute('data-med-id') || '0', 10);
+    var name = btn.getAttribute('data-med-name') || 'Medicine';
+    if (act && id > 0) {
+      window.medConfirmSingle(act, id, name);
+    }
+  });
+
+  bulkBtns.forEach(function (b) {
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      var bAct = b.getAttribute('data-med-bulk');
+      if (bAct) window.medConfirmBulk(bAct);
+    });
+  });
+
+  if (tbody) {
+    tbody.querySelectorAll('.med-row-chk:checked').forEach(function (c) {
+      selectedIds.add(String(c.value));
+    });
+    updateBulkUI();
+  }
+
+  window.medConfirmSingle = function (action, id, name) {
+    if (action === 'delete') {
+      openConfirm({
+        action: 'delete',
+        id: id,
+        title: 'Move Medicine to Trash',
+        message: 'Move "' + name + '" to Trash? It will be removed from the active list and can be restored anytime.',
+        warning: 'All historical sales, batches, purchase orders, and stock ledgers are preserved.',
+        btnLabel: 'Move to Trash',
+        btnClass: 'btn-danger'
+      });
+    } else if (action === 'restore') {
+      openConfirm({
+        action: 'restore',
+        id: id,
+        title: 'Restore Medicine',
+        message: 'Restore "' + name + '" back to the active Medicine Master List?',
+        btnLabel: 'Restore',
+        btnClass: 'btn-primary'
+      });
+    } else if (action === 'force_delete') {
+      openConfirm({
+        action: 'force_delete',
+        id: id,
+        title: 'Permanently Delete Medicine',
+        message: 'Permanently delete "' + name + '" from the database?',
+        warning: 'Warning: Permanent deletion cannot be undone. If this medicine has batches, sales, purchase orders, or stock adjustments, deletion will be blocked.',
+        btnLabel: 'Permanently Delete',
+        btnClass: 'btn-danger'
+      });
+    }
+  };
+
+  window.medConfirmBulk = function (action) {
+    if (tbody) {
+      tbody.querySelectorAll('.med-row-chk:checked').forEach(function (c) {
+        selectedIds.add(String(c.value));
+      });
+    }
+    var ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    var n = ids.length;
+    if (action === 'bulk_delete') {
+      openConfirm({
+        action: 'bulk_delete',
+        ids: ids,
+        title: 'Bulk Move to Trash',
+        message: 'Move ' + n + ' selected medicine(s) to Trash? You can restore them later from Trash.',
+        warning: 'Historical sales, batches, purchase orders, and financial reports are preserved.',
+        btnLabel: 'Move ' + n + ' to Trash',
+        btnClass: 'btn-danger'
+      });
+    } else if (action === 'bulk_restore') {
+      openConfirm({
+        action: 'bulk_restore',
+        ids: ids,
+        title: 'Bulk Restore Medicines',
+        message: 'Restore ' + n + ' selected medicine(s) to the active Medicine Master List?',
+        btnLabel: 'Restore ' + n + ' Medicine(s)',
+        btnClass: 'btn-primary'
+      });
+    } else if (action === 'bulk_force_delete') {
+      openConfirm({
+        action: 'bulk_force_delete',
+        ids: ids,
+        title: 'Bulk Permanently Delete',
+        message: 'Permanently delete ' + n + ' selected medicine(s) from the database?',
+        warning: 'Warning: Permanent deletion cannot be undone. Any medicine linked to batches, sales, purchase orders, or stock adjustments will be skipped safely.',
+        btnLabel: 'Permanently Delete (' + n + ')',
+        btnClass: 'btn-danger'
+      });
+    }
+  };
+})();
 </script>
+
+<!-- ── Professional Confirmation Modal & Hidden Action Form ── -->
+<div class="modal-overlay" id="medConfirmModal" role="dialog" aria-modal="true" aria-labelledby="medConfirmTitle">
+  <div class="modal">
+    <div class="modal-hdr">
+      <span class="modal-title" id="medConfirmTitle">Confirm Action</span>
+      <button type="button" class="modal-x" aria-label="Close modal" onclick="closeModal('medConfirmModal')">&#x2715;</button>
+    </div>
+    <form method="POST" action="index.php?p=medicines<?= $isTrash ? '&amp;view=trash' : '' ?>" id="medActionForm">
+      <?= csrfField() ?>
+      <input type="hidden" name="action" id="medActionName" value="">
+      <input type="hidden" name="id" id="medActionId" value="">
+      <input type="hidden" name="ids_csv" id="medActionIdsCsv" value="">
+      <div id="medActionIdsWrap"></div>
+      <div class="modal-body">
+        <p id="medConfirmMsg" class="mb-2" style="margin:0 0 10px;line-height:1.55"></p>
+        <div id="medConfirmWarn" style="display:none;margin:0;padding:10px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:.82rem;line-height:1.45"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('medConfirmModal')">Cancel</button>
+        <button type="submit" class="btn btn-danger" id="medConfirmOkBtn">Confirm</button>
+      </div>
+    </form>
+  </div>
+</div>
 <?php adminFooter(); ?>

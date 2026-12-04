@@ -115,14 +115,23 @@ class MySQLDB {
                 'id'             => 'INT AUTO_INCREMENT PRIMARY KEY',
                 'name'           => 'VARCHAR(255)',
                 'generic_name'   => 'VARCHAR(255)',
+                'composition'    => 'VARCHAR(255)',
+                'strength'       => 'VARCHAR(100)',
                 'company'        => 'VARCHAR(255)',
                 'category'       => 'VARCHAR(100)',
+                'dosage_form'    => 'VARCHAR(100)',
                 'custom_category'=> 'VARCHAR(100)',
                 'hsn_code'       => 'VARCHAR(50)',
-                'gst_percent'    => 'DECIMAL(5,2) DEFAULT 12',
+                'barcode'        => 'VARCHAR(100)',
+                'sku'            => 'VARCHAR(100)',
+                'gst_percent'    => 'DECIMAL(5,2) DEFAULT NULL',
                 'description'    => 'TEXT',
+                'notes'          => 'TEXT',
                 'rack_location'  => 'VARCHAR(100)',
+                'min_stock'      => 'INT NOT NULL DEFAULT 10',
+                'status'         => "VARCHAR(20) NOT NULL DEFAULT 'active'",
                 'updated_at'     => 'DATETIME',
+                'deleted_at'     => 'DATETIME DEFAULT NULL',
                 'created_at'     => 'DATETIME',
             ],
             'categories' => [
@@ -138,8 +147,10 @@ class MySQLDB {
                 'expiry_date'    => 'DATE',
                 'quantity'       => 'INT DEFAULT 0',
                 'purchase_price' => 'DECIMAL(10,2)',
+                'selling_price'  => 'DECIMAL(10,2) DEFAULT NULL',
                 'mrp'            => 'DECIMAL(10,2)',
                 'supplier_id'    => 'INT',
+                'po_id'          => 'INT DEFAULT NULL',
                 'updated_at'     => 'DATETIME',
                 'created_at'     => 'DATETIME',
             ],
@@ -347,8 +358,8 @@ class MySQLDB {
         return [
             'sales'                 => ['idx_sale_date'=>'(sale_date)', 'idx_customer_id'=>'(customer_id)', 'idx_created_at'=>'(created_at)'],
             'sales_items'           => ['idx_sale_id'=>'(sale_id)', 'idx_medicine_id'=>'(medicine_id)', 'idx_batch_id'=>'(batch_id)'],
-            'batches'               => ['idx_medicine_id'=>'(medicine_id)', 'idx_expiry_date'=>'(expiry_date)', 'idx_quantity'=>'(quantity)', 'uniq_batch_med_no'=>'(medicine_id, batch_no)'],
-            'medicines'             => ['idx_name'=>'(name)', 'idx_category'=>'(category)'],
+            'batches'               => ['idx_medicine_id'=>'(medicine_id)', 'idx_expiry_date'=>'(expiry_date)', 'idx_quantity'=>'(quantity)', 'idx_batches_po'=>'(po_id)', 'uniq_batch_med_no'=>'(medicine_id, batch_no)'],
+            'medicines'             => ['idx_name'=>'(name)', 'idx_category'=>'(category)', 'idx_medicines_barcode'=>'(barcode)', 'idx_medicines_status'=>'(status)', 'idx_medicines_sku'=>'(sku)', 'idx_medicines_generic'=>'(generic_name)', 'idx_medicines_strength'=>'(strength)', 'idx_medicines_deleted_at'=>'(deleted_at)'],
             'purchase_orders'       => ['idx_supplier_id'=>'(supplier_id)', 'idx_po_date'=>'(po_date)', 'idx_status'=>'(status)'],
             'po_items'              => ['idx_po_id'=>'(po_id)', 'idx_medicine_id_po'=>'(medicine_id)'],
             'returns'               => ['idx_sale_id'=>'(sale_id)', 'idx_customer_id'=>'(customer_id)', 'idx_status'=>'(status)', 'idx_created_at'=>'(created_at)'],
@@ -374,13 +385,16 @@ class MySQLDB {
     }
 
     private function migrate(): void {
-        $marker = defined('DATA_DIR') ? DATA_DIR . '/.schema_v5' : null;
+        $marker = defined('DATA_DIR') ? DATA_DIR . '/.schema_v7' : null;
         if ($marker && file_exists($marker)) {
             try {
                 if (
                     $this->pdo->query("SHOW TABLES LIKE 'settings'")->fetch() &&
                     $this->pdo->query("SHOW TABLES LIKE 'expenses'")->fetch() &&
-                    $this->pdo->query("SHOW TABLES LIKE 'app_settings'")->fetch()
+                    $this->pdo->query("SHOW TABLES LIKE 'app_settings'")->fetch() &&
+                    $this->pdo->query("SHOW COLUMNS FROM `medicines` LIKE 'composition'")->fetch() &&
+                    $this->pdo->query("SHOW COLUMNS FROM `medicines` LIKE 'deleted_at'")->fetch() &&
+                    $this->pdo->query("SHOW COLUMNS FROM `batches` LIKE 'selling_price'")->fetch()
                 ) {
                     return;
                 }
