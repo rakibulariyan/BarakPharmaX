@@ -77,7 +77,7 @@ if (get('action') === 'export_xlsx') {
 
 $pag=paginate($batches,max(1,getInt('page',1)),PER_PAGE);
 $edit=null; if(get('action')==='edit'&&getInt('id')) $edit=$db->findOne('batches',fn($b)=>$b['id']===getInt('id'));
-$medicines=$db->table('medicines'); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
+$medicines=array_values(array_filter($db->table('medicines'),fn($m)=>empty($m['deleted_at']))); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
 $suppliers=$db->table('suppliers');
 adminHeader('Batches & Stock','batches');
 ?>

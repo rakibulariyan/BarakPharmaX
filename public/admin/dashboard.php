@@ -92,7 +92,7 @@ if (($_GET['ajax'] ?? '') === '1') {
 }
 
 // ── 3. Current-State Operational Metrics (NEVER date-filtered) ──────────────
-$totalMeds  = $db->count('medicines');
+$totalMeds  = $db->count('medicines', fn($m) => empty($m['deleted_at']));
 $totalCusts = $db->count('customers');
 $totalSups  = $db->count('suppliers');
 

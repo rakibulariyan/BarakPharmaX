@@ -6,7 +6,7 @@ requireStaff();
 if (!isset($_SESSION['cart'])) $_SESSION['cart'] = [];
 
 // Active medicines only for new POS sales; keep full map for existing cart/historical lookups
-$medicines = $db->find('medicines', fn($m) => ($m['status'] ?? 'active') === 'active');
+$medicines = $db->find('medicines', fn($m) => ($m['status'] ?? 'active') === 'active' && empty($m['deleted_at']));
 usort($medicines, fn($a, $b) => strcasecmp($a['name'], $b['name']));
 $customers = $db->table('customers');
 usort($customers, fn($a, $b) => strcasecmp($a['name'], $b['name']));

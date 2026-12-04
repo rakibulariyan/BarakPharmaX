@@ -2,7 +2,8 @@
 if (!defined('ROOT')) define('ROOT', dirname(dirname(dirname(__FILE__))));
 require_once ROOT.'/config/app.php'; require_once ROOT.'/views/layout_admin.php'; requireStaff();
 $supMap=[]; foreach($db->table('suppliers') as $s) $supMap[$s['id']]=$s;
-$medicines=$db->table('medicines'); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
+$allMedicines=$db->table('medicines');
+$medicines=array_values(array_filter($allMedicines,fn($m)=>empty($m['deleted_at']))); usort($medicines,fn($a,$b)=>strcasecmp($a['name'],$b['name']));
 $errors=[];
 
 // ── Create new PO ──
@@ -214,7 +215,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && post('action')==='reorder_po'){
 $orders=$db->table('purchase_orders'); usort($orders,fn($a,$b)=>($b['id']??0)<=>($a['id']??0));
 $pag=paginate($orders,max(1,getInt('page',1)),PER_PAGE);
 $suppliers=$db->table('suppliers');
-$medMap2=[]; foreach($medicines as $m) $medMap2[$m['id']]=$m;
+$medMap2=[]; foreach($allMedicines as $m) $medMap2[$m['id']]=$m;
 
 // Build medicines list per PO
 $poMedsMap=[];
